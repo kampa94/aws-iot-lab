@@ -10,5 +10,5 @@ variable "project" {
 
 variable "thing_name" {
   type    = string
-  default = "sensor-01"
+  default = "ac-01"
 }

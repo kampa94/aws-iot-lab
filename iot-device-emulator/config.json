@@ -1,5 +1,5 @@
 {
-  "deviceId": "sensor-01",
+  "deviceId": "ac-01",
   "intervalMs": 5000,
   "mode": "aws",
   "topic": "devices/{deviceId}/data",

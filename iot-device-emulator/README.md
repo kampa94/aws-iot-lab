@@ -1,9 +1,9 @@
 # iot-device-emulator
 
-Emulatore di dispositivo IoT (sensore ambiente). Genera telemetria sample e la pubblica:
+Emulatore di condizionatore IoT (sensore ambiente + attuatori: led, fan, termostato). Genera telemetria sample e la pubblica:
 
-- `mode: "mock"` — stampa il payload su console, nessuna dipendenza richiesta.
-- `mode: "aws"` — pubblica via MQTT verso AWS IoT Core, richiede certificati.
+- `mode: "mock"` — stampa il payload su console, nessuna dipendenza richiesta. Shadow disattivo.
+- `mode: "aws"` — pubblica via MQTT verso AWS IoT Core e usa il Device Shadow.
 
 ## Uso
 
@@ -14,7 +14,7 @@ npm start
 Esempio di output (mock):
 
 ```
-[mock] devices/sensor-01/data {"deviceId":"sensor-01","timestamp":"2026-12-09T10:00:00.000Z","temperatura":22.31,"umidita":48.2,"batteria":99.98,"fw":"1.0.0"}
+[mock] devices/ac-01/data {"deviceId":"ac-01","timestamp":"2026-12-09T10:00:00.000Z","temperatura":26.1,"umidita":55.5,"batteria":99.99,"led":false,"fan":false,"termostato":{"setpoint":22,"stato":"off"},"fw":"1.1.0"}
 ```
 
 Config in `config.json`:
@@ -38,12 +38,35 @@ Config in `config.json`:
 
 Il dispositivo pubblica su `devices/{deviceId}/data` con QoS 1.
 
-Payload: `deviceId`, `timestamp` (ISO 8601), `temperatura` (°C), `umidita` (%), `batteria` (%), `fw`.
+Payload: `deviceId`, `timestamp` (ISO 8601), `temperatura` (°C), `umidita` (%), `batteria` (%), `led`, `fan`, `termostato` (`setpoint`, `stato` = off/cool/heat), `fw`.
+
+## Device Shadow
+
+L'emulatore riporta in `state.reported` sensori e attuatori, e applica i delta `state.desired` ricevuti dal cloud. Il termostato modifica la temperatura simulata: con `stato: "cool"` l'ambiente scende verso il setpoint (il `fan` accelera lo scambio).
+
+Settare un desired (es. accendi cooling):
+
+```bash
+aws iot-data update-thing-shadow --thing-name ac-01 \
+  --payload '{"state":{"desired":{"termostato":{"setpoint":20,"stato":"cool"},"fan":true}}}'
+```
+
+Leggere lo stato riportato:
+
+```bash
+aws iot-data get-thing-shadow --thing-name ac-01 --output json | jq .state.reported
+```
+
+Cancellare i desired per fermare il condizionatore:
+
+```bash
+aws iot-data delete-thing-shadow --thing-name ac-01   # cancella tutto il shadow
+```
 
 ## Vincoli della policy IoT Core
 
 La policy creata con Terraform (`aws_iot_policy.device`) impone:
 
-- `deviceId` deve coincidere con il nome della thing (`thing_name` in Terraform, default `sensor-01`): il clientId è uguale a `deviceId`.
+- `deviceId` deve coincidere con il nome della thing (`thing_name` in Terraform, default `ac-01`): il clientId è uguale a `deviceId`.
 - Topic publish: `devices/{deviceId}/data` (la regola IoT `devices/+/data` inoltra a Lambda e poi su DynamoDB).
-- Topic subscribe: `devices/{deviceId}/commands`.
+- Topic shadow: `$aws/things/{thing}/shadow/update/*` (publish, subscribe, receive).

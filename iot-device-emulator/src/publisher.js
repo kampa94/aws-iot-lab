@@ -1,6 +1,5 @@
 // Publisher telemetria: "mock" stampa su console, "aws" pubblica via MQTT su IoT Core.
-// Il publisher aws carica aws-iot-device-sdk-v2 solo quando serve: la modalità mock
-// funziona anche senza npm install.
+// La connessione MQTT è unica e condivisa: telemetria e shadow la usano insieme.
 
 function createMockPublisher() {
     return {
@@ -12,7 +11,7 @@ function createMockPublisher() {
     };
 }
 
-function createAwsPublisher(awsConfig, deviceId) {
+function createMqttConnection(awsConfig, deviceId) {
     // Require lazy: attivo solo in mode "aws".
     const {mqtt, iot} = require('aws-iot-device-sdk-v2');
 
@@ -30,13 +29,12 @@ function createAwsPublisher(awsConfig, deviceId) {
             .with_certificate_authority_from_path(null, awsConfig.certs.caPath)
             .build();
 
-    const connection = new mqtt.MqttClient().new_connection(config);
+    return new mqtt.MqttClient().new_connection(config);
+}
 
+function createAwsPublisher(connection) {
+    const {mqtt} = require('aws-iot-device-sdk-v2');
     return {
-        async start() {
-            await connection.connect();
-            console.log('[aws] connessione IoT Core stabilita');
-        },
         async publish(topic, payload) {
             await connection.publish(topic, JSON.stringify(payload), mqtt.QoS.AtLeastOnce);
             console.log(`[aws] ${topic} ${JSON.stringify(payload)}`);
@@ -47,15 +45,19 @@ function createAwsPublisher(awsConfig, deviceId) {
     };
 }
 
-function createPublisher(config) {
+// Ritorna { publisher, connection }: connection è null in mock mode,
+// il shadow è attivo solo con una connessione reale.
+async function createPublisher(config) {
     if (config.mode !== 'aws') {
-        return Promise.resolve(createMockPublisher());
+        return {publisher: createMockPublisher(), connection: null};
     }
     if (!config.aws || !config.aws.endpoint) {
         throw new Error('mode "aws" richiede aws.endpoint in config.json');
     }
-    const publisher = createAwsPublisher(config.aws, config.deviceId);
-    return publisher.start().then(() => publisher);
+    const connection = createMqttConnection(config.aws, config.deviceId);
+    await connection.connect();
+    console.log('[aws] connessione IoT Core stabilita');
+    return {publisher: createAwsPublisher(connection), connection};
 }
 
 module.exports = {
