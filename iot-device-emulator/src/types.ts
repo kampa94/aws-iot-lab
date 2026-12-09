@@ -2,7 +2,8 @@
 
 export type DeviceMode = 'mock' | 'aws';
 
-export type thermostatState = 'off' | 'cool' | 'heat';
+export const THERMOSTAT_STATES = ['off', 'cool', 'heat'] as const;
+export type thermostatState = typeof THERMOSTAT_STATES[number];
 
 export interface Thermostat {
     setpoint: number;
@@ -65,13 +66,16 @@ export interface Config {
 }
 
 // Forma di config.json: l'endpoint non c'è, arriva da AWS_IOT_ENDPOINT.
-export type ConfigFile = Omit<Config, 'aws'> & {aws: Omit<AwsConfig, 'endpoint'>};
+export type ConfigFile = Omit<Config, 'aws'> & { aws: Omit<AwsConfig, 'endpoint'> };
+
 export interface IPublisher {
     publish(topic: string, payload: Payload): Promise<void>;
+
     close(): Promise<void>;
 }
 
 export interface Shadow {
     subscribe(): Promise<void>;
+
     publish(state: ShadowState): Promise<void>;
 }

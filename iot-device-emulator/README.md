@@ -7,12 +7,13 @@ Emulatore di condizionatore IoT (sensore ambiente + attuatori: led, fan, termost
 
 ## Uso
 
-Progetto in TypeScript: `npm start` compila (`tsc` → `dist/`) e avvia. Serve Node ≥ 22 (`--env-file-if-exists`).
+Progetto in TypeScript: `npm run start` compila (`tsc` → `dist/`) e avvia. Serve Node ≥ 22 (`--env-file-if-exists`). Senza argomenti esegue il loop di telemetrie; con argomenti aggiorna il desired dello shadow.
 
 ```bash
 npm install
-npm start          # compila + esegue
-npm run build       # solo compilazione
+npm run start          # compila + loop telemetrie
+npm run start -- --setpoint 20 --stato cool --fan true   # aggiorna il desired
+npm run build          # solo compilazione
 ```
 
 Esempio di output (mock):
@@ -31,7 +32,12 @@ Config in `config.json`:
 | `topic` | Template topic, `{deviceId}` sostituito a runtime |
 | `aws.certs` | Percorsi dei tre file PEM in `certs` |
 
-L'endpoint IoT Core non sta in `config.json`: è in `.env` come `AWS_IOT_ENDPOINT` (`npm start` carica `.env` con `--env-file-if-exists`). Template: `cp .env.example .env`.
+L'endpoint IoT Core non sta in `config.json`: sta in `.env`, insieme alla region. `npm run start` carica `.env` con `--env-file-if-exists`:
+
+- `AWS_IOT_ENDPOINT` — endpoint IoT Core (console AWS → IoT Core → Settings).
+- `AWS_REGION` — region per la AWS CLI (es. `eu-west-1`).
+
+Template: `cp .env.example .env`.
 
 ## Collegamento ad AWS IoT Core
 
@@ -39,8 +45,8 @@ L'endpoint IoT Core non sta in `config.json`: è in `.env` come `AWS_IOT_ENDPOIN
 2. Nella console AWS IoT Core: crea una thing, un certificato X.509 e una policy con `iot:Connect` e `iot:Publish` sul topic. Allega certificato e policy alla thing.
 3. Scarica i tre file PEM in `certs` con i nomi di `aws.certs` in `config.json`.
 4. In `config.json`: imposta `mode: "aws"`.
-5. `cp .env.example .env`, poi imposta `AWS_IOT_ENDPOINT` con l'endpoint IoT Core (console AWS → Settings).
-6. `npm start`.
+5. `cp .env.example .env`, poi imposta `AWS_IOT_ENDPOINT` con l'endpoint IoT Core (console AWS → Settings) e `AWS_REGION` con la region (es. `eu-west-1`).
+6. `npm run start`.
 
 Il dispositivo pubblica su `devices/{deviceId}/data` con QoS 1.
 
@@ -48,25 +54,33 @@ Payload: `deviceId`, `timestamp` (ISO 8601), `temperatura` (°C), `umidita` (%),
 
 ## Device Shadow
 
-L'emulatore riporta in `state.reported` sensori e attuatori, e applica i delta `state.desired` ricevuti dal cloud. Il termostato modifica la temperatura simulata: con `stato: "cool"` l'ambiente scende verso il setpoint (il `fan` accelera lo scambio).
+L'emulatore applica i delta `state.desired` ricevuti dal cloud e riporta in `state.reported` solo quando un delta viene applicato. Il termostato modifica la temperatura simulata: con `state: "cool"` l'ambiente scende verso il setpoint (il `fan` accelera lo scambio).
 
 Settare un desired (es. accendi cooling):
 
 ```bash
+npm run start -- --setpoint 20 --stato cool --fan true
+```
+
+In alternativa, la stessa operazione con la AWS CLI (i comandi eseguiti a mano richiedono `AWS_REGION` nell'ambiente, o il flag `--region`):
+
+```bash
 aws iot-data update-thing-shadow --thing-name ac-01 \
-  --payload '{"state":{"desired":{"thermostat":{"setpoint":20,"stato":"cool"},"fan":true}}}'
+  --cli-binary-format raw-in-base64-out \
+  --payload '{"state":{"desired":{"thermostat":{"setpoint":20,"state":"cool"},"fan":true}}}' \
+  /dev/null
 ```
 
 Leggere lo stato riportato:
 
 ```bash
-aws iot-data get-thing-shadow --thing-name ac-01 --output json | jq .state.reported
+aws iot-data get-thing-shadow --thing-name ac-01 /dev/stdout | jq .state.reported
 ```
 
 Cancellare i desired per fermare il condizionatore:
 
 ```bash
-aws iot-data delete-thing-shadow --thing-name ac-01   # cancella tutto il shadow
+aws iot-data delete-thing-shadow --thing-name ac-01 /dev/null   # cancella tutto il shadow
 ```
 
 ## Vincoli della policy IoT Core

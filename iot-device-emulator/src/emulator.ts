@@ -31,7 +31,6 @@ export class Emulator {
                 (delta: Record<string, unknown>): void => this.handleDelta(delta)
             );
             await this.shadow.subscribe();
-            await this.publishShadow(nextSample(this.state, this.actuators));
         }
         console.log(
             `Emulatore avviato: device=${this.config.deviceId} mode=${this.config.mode} ` +
@@ -41,7 +40,6 @@ export class Emulator {
         while (this.running) {
             const sample = nextSample(this.state, this.actuators);
             await this.publishTelemetry(sample);
-            await this.publishShadowSafe(sample);
             await sleep(this.config.intervalMs);
         }
     }
@@ -78,13 +76,5 @@ export class Emulator {
             return
         }
         await this.shadow.publish(buildShadowState(sample, this.actuators));
-    }
-
-    private async publishShadowSafe(sample: TelemetrySample): Promise<void> {
-        try {
-            await this.publishShadow(sample);
-        } catch (err) {
-            logShadowError(err as Error);
-        }
     }
 }
