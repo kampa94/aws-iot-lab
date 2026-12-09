@@ -5,7 +5,7 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
-    "start": "tsc && node dist/index.js"
+    "start": "tsc && node --env-file-if-exists=.env dist/index.js"
   },
   "dependencies": {
     "aws-iot-device-sdk-v2": "^1.0.0"

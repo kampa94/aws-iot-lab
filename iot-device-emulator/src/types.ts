@@ -64,6 +64,9 @@ export interface Config {
     aws: AwsConfig;
 }
 
+// Forma di config.json: l'endpoint non c'è, arriva da AWS_IOT_ENDPOINT.
+export type ConfigFile = Omit<Config, 'aws'> & {aws: Omit<AwsConfig, 'endpoint'>};
+
 export interface Publisher {
     publish(topic: string, payload: Payload): Promise<void>;
     close(): Promise<void>;

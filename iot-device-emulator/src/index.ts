@@ -1,4 +1,4 @@
-// Entry point: legge config.json, avvia publisher, shadow e loop telemetria.
+// Entry point: legge config.json e AWS_IOT_ENDPOINT, avvia publisher, shadow e loop telemetria.
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -6,15 +6,16 @@ import {FW_VERSION, createState, currentSample, nextSample} from './telemetry';
 import {createActuators, applyDelta, snapshot} from './actuators';
 import {createShadow} from './shadow';
 import {createPublisher} from './publisher';
-import {Actuators, Config, Payload, Shadow, ShadowState, TelemetrySample} from './types';
+import {Actuators, Config, ConfigFile, Payload, Shadow, ShadowState, TelemetrySample} from './types';
 
 function loadConfig(): Config {
     const configPath = path.join(__dirname, '..', 'config.json');
-    const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Config;
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as ConfigFile;
     if (raw.mode !== 'mock' && raw.mode !== 'aws') {
         throw new Error(`config.mode non valido: ${raw.mode}`);
     }
-    return raw;
+    // L'endpoint è dato ambientale: npm start carica .env, mai dentro config.json.
+    return {...raw, aws: {...raw.aws, endpoint: process.env.AWS_IOT_ENDPOINT ?? ''}};
 }
 
 function resolveTopic(topicTemplate: string, deviceId: string): string {

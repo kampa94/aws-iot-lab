@@ -7,7 +7,7 @@ Emulatore di condizionatore IoT (sensore ambiente + attuatori: led, fan, termost
 
 ## Uso
 
-Progetto in TypeScript: `npm start` compila (`tsc` → `dist/`) e avvia. Serve Node ≥ 20.
+Progetto in TypeScript: `npm start` compila (`tsc` → `dist/`) e avvia. Serve Node ≥ 22 (`--env-file-if-exists`).
 
 ```bash
 npm install
@@ -29,16 +29,18 @@ Config in `config.json`:
 | `intervalMs` | Intervallo tra letture |
 | `mode` | `"mock"` o `"aws"` |
 | `topic` | Template topic, `{deviceId}` sostituito a runtime |
-| `aws.endpoint` | Endpoint IoT Core (console AWS → Settings) |
 | `aws.certs` | Percorsi dei tre file PEM in `certs` |
+
+L'endpoint IoT Core non sta in `config.json`: è in `.env` come `AWS_IOT_ENDPOINT` (`npm start` carica `.env` con `--env-file-if-exists`). Template: `cp .env.example .env`.
 
 ## Collegamento ad AWS IoT Core
 
 1. `npm install` (necessario solo per mode `"aws"`).
 2. Nella console AWS IoT Core: crea una thing, un certificato X.509 e una policy con `iot:Connect` e `iot:Publish` sul topic. Allega certificato e policy alla thing.
 3. Scarica i tre file PEM in `certs` con i nomi di `aws.certs` in `config.json`.
-4. In `config.json`: imposta `mode: "aws"` e `aws.endpoint`.
-5. `npm start`.
+4. In `config.json`: imposta `mode: "aws"`.
+5. `cp .env.example .env`, poi imposta `AWS_IOT_ENDPOINT` con l'endpoint IoT Core (console AWS → Settings).
+6. `npm start`.
 
 Il dispositivo pubblica su `devices/{deviceId}/data` con QoS 1.
 

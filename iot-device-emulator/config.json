@@ -4,7 +4,6 @@
   "mode": "aws",
   "topic": "devices/{deviceId}/data",
   "aws": {
-    "endpoint": "a279ayg639k3r1-ats.iot.eu-west-1.amazonaws.com",
     "port": 8883,
     "certs": {
       "certificatePath": "certs/aws.certs",

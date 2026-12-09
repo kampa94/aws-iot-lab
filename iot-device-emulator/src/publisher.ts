@@ -54,7 +54,7 @@ export async function createPublisher(config: Config): Promise<Connected> {
         return {publisher: createMockPublisher(), connection: null};
     }
     if (!config.aws || !config.aws.endpoint) {
-        throw new Error('mode "aws" richiede aws.endpoint in config.json');
+        throw new Error("mode \"aws\" richiede AWS_IOT_ENDPOINT (file .env o variabile d'ambiente)");
     }
     const connection = createMqttConnection(config.aws, config.deviceId);
     await connection.connect();
