@@ -1,21 +1,22 @@
 // Publisher telemetria: "mock" stampa su console, "aws" pubblica via MQTT su IoT Core.
 // La connessione MQTT è unica e condivisa: telemetria e shadow la usano insieme.
 
-import {mqtt, iot} from 'aws-iot-device-sdk-v2';
-import {AwsConfig, Config, Payload, Publisher} from './types';
+import {iot, mqtt} from 'aws-iot-device-sdk-v2';
+import {AwsConfig, Config, Payload, IPublisher} from './types';
 
 export interface Connected {
-    publisher: Publisher;
+    publisher: IPublisher;
     // Null in mock mode: il shadow è attivo solo con una connessione reale.
     connection: mqtt.MqttClientConnection | null;
 }
 
-function createMockPublisher(): Publisher {
+function createMockPublisher(): IPublisher {
     return {
         async publish(topic: string, payload: Payload): Promise<void> {
             console.log(`[mock] ${topic} ${JSON.stringify(payload)}`);
         },
-        async close(): Promise<void> {},
+        async close(): Promise<void> {
+        },
     };
 }
 
@@ -37,7 +38,7 @@ function createMqttConnection(awsConfig: AwsConfig, deviceId: string): mqtt.Mqtt
     return new mqtt.MqttClient().new_connection(config);
 }
 
-function createAwsPublisher(connection: mqtt.MqttClientConnection): Publisher {
+function createAwsPublisher(connection: mqtt.MqttClientConnection): IPublisher {
     return {
         async publish(topic: string, payload: Payload): Promise<void> {
             await connection.publish(topic, JSON.stringify(payload), mqtt.QoS.AtLeastOnce);

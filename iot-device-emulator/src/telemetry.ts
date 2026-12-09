@@ -1,7 +1,7 @@
 // Generatore telemetria sample: condizionatore con sensore ambiente.
 // Stato random-walk; la temperatura reagisce al termostato e al fan.
 
-import {Actuators, TelemetrySample, TelemetryState, Termostato} from './types';
+import {Actuators, TelemetrySample, TelemetryState, Thermostat} from './types';
 
 export const FW_VERSION = '1.1.0';
 
@@ -23,45 +23,49 @@ function clamp(value: number, min: number, max: number): number {
 
 export function createState(): TelemetryState {
     return {
-        temperatura: 26,
-        umidita: 55,
-        batteria: 100,
+        temperature: 26,
+        humidity: 55,
+        battery: 100,
     };
 }
 
 // Il condizionatore sposta la temperatura verso il setpoint.
-function deltaTermostato(temperatura: number, termostato: Termostato, fan: boolean): number {
-    const {stato, setpoint} = termostato;
+function deltaThermostat(temperature: number, thermostat: Thermostat, fan: boolean): number {
     let delta = 0;
-    if (stato === 'cool' && temperatura > setpoint) delta = -0.3;
-    else if (stato === 'heat' && temperatura < setpoint) delta = 0.3;
+    if (thermostat.state === 'cool' && temperature > thermostat.setpoint) {
+        delta = -0.3;
+    } else if (thermostat.state === 'heat' && temperature < thermostat.setpoint) {
+        delta = 0.3;
+    }
     // Ventola accesa: scambio termico più veloce.
-    if (delta !== 0 && fan) delta *= 1.5;
+    if (delta !== 0 && fan) {
+        delta *= 1.5;
+    }
     return delta;
 }
 
 export function currentSample(state: TelemetryState): TelemetrySample {
     return {
-        temperatura: Number(state.temperatura.toFixed(2)),
-        umidita: Number(state.umidita.toFixed(1)),
-        batteria: Number(state.batteria.toFixed(2)),
+        temperature: Number(state.temperature.toFixed(2)),
+        humidity: Number(state.humidity.toFixed(1)),
+        battery: Number(state.battery.toFixed(2)),
     };
 }
 
 export function nextSample(state: TelemetryState, actuators: Actuators): TelemetrySample {
-    const ac = deltaTermostato(state.temperatura, actuators.termostato, actuators.fan);
+    const ac = deltaThermostat(state.temperature, actuators.thermostat, actuators.fan);
     const rumore = (Math.random() - 0.5) * LIMITS.temperatura.passo;
-    state.temperatura = clamp(state.temperatura + ac + rumore, LIMITS.temperatura.min, LIMITS.temperatura.max);
+    state.temperature = clamp(state.temperature + ac + rumore, LIMITS.temperatura.min, LIMITS.temperatura.max);
 
     // Raffreddando l'aria si deumidifica leggermente.
     const deumidifica = ac < 0 ? -0.2 : 0;
-    state.umidita = clamp(state.umidita + deumidifica + (Math.random() - 0.5) * LIMITS.umidita.passo, LIMITS.umidita.min, LIMITS.umidita.max);
+    state.humidity = clamp(state.humidity + deumidifica + (Math.random() - 0.5) * LIMITS.umidita.passo, LIMITS.umidita.min, LIMITS.umidita.max);
 
     // Batteria: scarica base, maggiorata da compressore e ventola.
     let drain = 0.02;
-    if (actuators.termostato.stato !== 'off') drain += 0.03;
+    if (actuators.thermostat.state !== 'off') drain += 0.03;
     if (actuators.fan) drain += 0.02;
-    state.batteria = clamp(state.batteria - Math.random() * drain, 0, 100);
+    state.battery = clamp(state.battery - Math.random() * drain, 0, 100);
 
     return currentSample(state);
 }

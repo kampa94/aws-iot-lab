@@ -2,29 +2,29 @@
 
 export type DeviceMode = 'mock' | 'aws';
 
-export type StatoTermostato = 'off' | 'cool' | 'heat';
+export type thermostatState = 'off' | 'cool' | 'heat';
 
-export interface Termostato {
+export interface Thermostat {
     setpoint: number;
-    stato: StatoTermostato;
+    state: thermostatState;
 }
 
 export interface Actuators {
     led: boolean;
     fan: boolean;
-    termostato: Termostato;
+    thermostat: Thermostat;
 }
 
 export interface TelemetryState {
-    temperatura: number;
-    umidita: number;
-    batteria: number;
+    temperature: number;
+    humidity: number;
+    battery: number;
 }
 
 export interface TelemetrySample {
-    temperatura: number;
-    umidita: number;
-    batteria: number;
+    temperature: number;
+    humidity: number;
+    battery: number;
 }
 
 // Payload MQTT verso la regola IoT (Lambda → DynamoDB/S3).
@@ -33,7 +33,7 @@ export interface Payload extends TelemetrySample {
     timestamp: string;
     led: boolean;
     fan: boolean;
-    termostato: Termostato;
+    thermostat: Thermostat;
     fw: string;
 }
 
@@ -41,7 +41,7 @@ export interface Payload extends TelemetrySample {
 export interface ShadowState extends TelemetrySample {
     led: boolean;
     fan: boolean;
-    termostato: Termostato;
+    thermostat: Thermostat;
 }
 
 export interface AwsCerts {
@@ -66,13 +66,12 @@ export interface Config {
 
 // Forma di config.json: l'endpoint non c'è, arriva da AWS_IOT_ENDPOINT.
 export type ConfigFile = Omit<Config, 'aws'> & {aws: Omit<AwsConfig, 'endpoint'>};
-
-export interface Publisher {
+export interface IPublisher {
     publish(topic: string, payload: Payload): Promise<void>;
     close(): Promise<void>;
 }
 
 export interface Shadow {
-    start(): Promise<void>;
-    report(state: ShadowState): Promise<void>;
+    subscribe(): Promise<void>;
+    publish(state: ShadowState): Promise<void>;
 }

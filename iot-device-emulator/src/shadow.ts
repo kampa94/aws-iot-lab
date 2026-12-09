@@ -11,7 +11,7 @@ export function createShadow(
 ): Shadow {
     const client = new iotshadow.IotShadowClient(connection);
 
-    async function start(): Promise<void> {
+    async function subscribe(): Promise<void> {
         await client.subscribeToShadowDeltaUpdatedEvents(
             {thingName: deviceId},
             mqtt.QoS.AtLeastOnce,
@@ -28,7 +28,7 @@ export function createShadow(
         console.log('[shadow] sottoscritto ai delta');
     }
 
-    async function report(reportState: ShadowState): Promise<void> {
+    async function publish(reportState: ShadowState): Promise<void> {
         await client.publishUpdateShadow(
             {
                 thingName: deviceId,
@@ -39,5 +39,5 @@ export function createShadow(
         console.log(`[shadow] reported: ${JSON.stringify(reportState)}`);
     }
 
-    return {start, report};
+    return {subscribe: subscribe, publish};
 }
