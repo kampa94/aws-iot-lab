@@ -1,9 +1,10 @@
 // Attuatori del condizionatore: led, fan, termostato.
-// applyDelta applica alle proprietà note il delta "desired" ricevuto dal shadow.
+// applyDelta applica alle proprietà note il delta "desired" ricevuto dallo shadow.
 
-import {Actuators, thermostatState, Thermostat} from './types';
+import {Actuators, Thermostat, thermostatState} from './types';
 
-const VALID_STATE: thermostatState[] = ['off', 'cool', 'heat'];
+const VALID_STATES: readonly string[] = ['off', 'cool', 'heat'];
+const BOOLEAN_KEYS = ['led', 'fan'] as const;
 
 export function createActuators(): Actuators {
     return {
@@ -16,48 +17,46 @@ export function createActuators(): Actuators {
     };
 }
 
-function isStatoValido(value: unknown): value is thermostatState {
-    return typeof value === 'string' && (VALID_STATE as string[]).includes(value);
+function isThermostatState(value: unknown): value is thermostatState {
+    return typeof value === 'string' && VALID_STATES.includes(value);
 }
 
-// Patch tipizzato: i campi sono opzionali e termostato accetta aggiornamenti parziali.
-interface ActuatorsPatch {
-    led?: boolean;
-    fan?: boolean;
-    termostato?: Partial<Thermostat>;
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-// Applica il patch solo ai campi presenti: nessuna proprietà cancellata o inventata.
-function mergeInto(target: Actuators, patch: ActuatorsPatch): void {
-    if (patch.led !== undefined) target.led = patch.led;
-    if (patch.fan !== undefined) target.fan = patch.fan;
-    if (patch.termostato !== undefined) Object.assign(target.thermostat, patch.termostato);
+// Estrae dal valore ricevuto solo i campi del termostato validi. Ritorna {} se non ce n'è nessuno.
+function parseThermostat(value: unknown): Partial<Thermostat> {
+    if (!isRecord(value)) return {};
+    const patch: Partial<Thermostat> = {};
+    if (typeof value.setpoint === 'number') patch.setpoint = value.setpoint;
+    if (isThermostatState(value.state)) patch.state = value.state;
+    return patch;
 }
 
-// delta: proprietà desired cambiate (es. {"termostato":{"setpoint":20}})
+// Applica i campi validi del delta e ritorna i nomi di quelli effettivamente modificati.
 export function applyDelta(actuators: Actuators, delta: Record<string, unknown>): string[] {
-    const patch: ActuatorsPatch = {};
-    for (const [key, value] of Object.entries(delta)) {
-        if (key === 'termostato' && typeof value === 'object' && value !== null) {
-            const v = value as Record<string, unknown>;
-            const t: Partial<Thermostat> = {};
-            if (typeof v.setpoint === 'number') t.setpoint = v.setpoint;
-            if (isStatoValido(v.stato)) t.state = v.stato;
-            patch.termostato = t;
-        } else if (key === 'led') {
-            patch.led = Boolean(value);
-        } else if (key === 'fan') {
-            patch.fan = Boolean(value);
+    const applied: string[] = [];
+
+    for (const key of BOOLEAN_KEYS) {
+        const value = delta[key];
+        if (typeof value === 'boolean') {
+            actuators[key] = value;
+            applied.push(key);
         }
     }
-    const applicate = Object.keys(patch);
-    if (applicate.length === 0) return [];
-    mergeInto(actuators, patch);
-    return applicate;
+
+    const thermostat = parseThermostat(delta.thermostat);
+    if (Object.keys(thermostat).length > 0) {
+        Object.assign(actuators.thermostat, thermostat);
+        applied.push('thermostat');
+    }
+
+    return applied;
 }
 
 // Copia per serializzazione: nessun riferimento condiviso allo stato interno.
-export function snapshot(actuators: Actuators): Pick<Actuators, 'led' | 'fan' | 'thermostat'> {
+export function snapshot(actuators: Actuators): Actuators {
     return {
         led: actuators.led,
         fan: actuators.fan,

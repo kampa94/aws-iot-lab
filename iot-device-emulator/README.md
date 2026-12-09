@@ -18,7 +18,7 @@ npm run build       # solo compilazione
 Esempio di output (mock):
 
 ```
-[mock] devices/ac-01/data {"deviceId":"ac-01","timestamp":"2026-12-09T10:00:00.000Z","temperatura":26.1,"umidita":55.5,"batteria":99.99,"led":false,"fan":false,"termostato":{"setpoint":22,"stato":"off"},"fw":"1.1.0"}
+[mock] devices/ac-01/data {"deviceId":"ac-01","timestamp":"2026-12-09T10:00:00.000Z","temperatura":26.1,"umidita":55.5,"batteria":99.99,"led":false,"fan":false,"thermostat":{"setpoint":22,"state":"off"},"fw":"1.1.0"}
 ```
 
 Config in `config.json`:
@@ -54,7 +54,7 @@ Settare un desired (es. accendi cooling):
 
 ```bash
 aws iot-data update-thing-shadow --thing-name ac-01 \
-  --payload '{"state":{"desired":{"termostato":{"setpoint":20,"stato":"cool"},"fan":true}}}'
+  --payload '{"state":{"desired":{"thermostat":{"setpoint":20,"stato":"cool"},"fan":true}}}'
 ```
 
 Leggere lo stato riportato:
