@@ -1,12 +1,17 @@
 {
   "name": "iot-device-emulator",
   "version": "0.1.0",
-  "description": "Emulatore dispositivo IoT (sensore ambiente): telemetria sample in mock o via MQTT verso AWS IoT Core",
-  "main": "src/index.js",
+  "description": "Emulatore condizionatore IoT in TypeScript: telemetria sample, Device Shadow, MQTT verso AWS IoT Core",
+  "main": "dist/index.js",
   "scripts": {
-    "start": "node src/index.js"
+    "build": "tsc",
+    "start": "tsc && node dist/index.js"
   },
   "dependencies": {
     "aws-iot-device-sdk-v2": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^5.9.3"
   }
 }

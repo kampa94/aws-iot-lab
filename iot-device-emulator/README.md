@@ -7,8 +7,12 @@ Emulatore di condizionatore IoT (sensore ambiente + attuatori: led, fan, termost
 
 ## Uso
 
+Progetto in TypeScript: `npm start` compila (`tsc` → `dist/`) e avvia. Serve Node ≥ 20.
+
 ```bash
-npm start
+npm install
+npm start          # compila + esegue
+npm run build       # solo compilazione
 ```
 
 Esempio di output (mock):

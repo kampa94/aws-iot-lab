@@ -1,19 +1,27 @@
 // Generatore telemetria sample: condizionatore con sensore ambiente.
 // Stato random-walk; la temperatura reagisce al termostato e al fan.
 
-const FW_VERSION = '1.1.0';
+import {Actuators, TelemetrySample, TelemetryState, Termostato} from './types';
+
+export const FW_VERSION = '1.1.0';
+
+interface Limiti {
+    min: number;
+    max: number;
+    passo: number;
+}
 
 // Temperatura in °C, umidità in %, batteria in %.
-const LIMITS = {
-    temperatura: { min: 12, max: 32, passo: 0.8 },
-    umidita: { min: 25, max: 75, passo: 3 },
+const LIMITS: Record<'temperatura' | 'umidita', Limiti> = {
+    temperatura: {min: 12, max: 32, passo: 0.8},
+    umidita: {min: 25, max: 75, passo: 3},
 };
 
-function clamp(value, min, max) {
+function clamp(value: number, min: number, max: number): number {
     return Math.min(max, Math.max(min, value));
 }
 
-function createState() {
+export function createState(): TelemetryState {
     return {
         temperatura: 26,
         umidita: 55,
@@ -22,8 +30,8 @@ function createState() {
 }
 
 // Il condizionatore sposta la temperatura verso il setpoint.
-function deltaTermostato(temperatura, termostato, fan) {
-    const { stato, setpoint } = termostato;
+function deltaTermostato(temperatura: number, termostato: Termostato, fan: boolean): number {
+    const {stato, setpoint} = termostato;
     let delta = 0;
     if (stato === 'cool' && temperatura > setpoint) delta = -0.3;
     else if (stato === 'heat' && temperatura < setpoint) delta = 0.3;
@@ -32,7 +40,7 @@ function deltaTermostato(temperatura, termostato, fan) {
     return delta;
 }
 
-function currentSample(state) {
+export function currentSample(state: TelemetryState): TelemetrySample {
     return {
         temperatura: Number(state.temperatura.toFixed(2)),
         umidita: Number(state.umidita.toFixed(1)),
@@ -40,7 +48,7 @@ function currentSample(state) {
     };
 }
 
-function nextSample(state, actuators) {
+export function nextSample(state: TelemetryState, actuators: Actuators): TelemetrySample {
     const ac = deltaTermostato(state.temperatura, actuators.termostato, actuators.fan);
     const rumore = (Math.random() - 0.5) * LIMITS.temperatura.passo;
     state.temperatura = clamp(state.temperatura + ac + rumore, LIMITS.temperatura.min, LIMITS.temperatura.max);
@@ -57,10 +65,3 @@ function nextSample(state, actuators) {
 
     return currentSample(state);
 }
-
-module.exports = {
-    FW_VERSION,
-    createState,
-    currentSample,
-    nextSample,
-};

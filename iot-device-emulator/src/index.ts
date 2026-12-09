@@ -1,37 +1,41 @@
 // Entry point: legge config.json, avvia publisher, shadow e loop telemetria.
 
-const fs = require('fs');
-const path = require('path');
+import * as fs from 'fs';
+import * as path from 'path';
+import {FW_VERSION, createState, currentSample, nextSample} from './telemetry';
+import {createActuators, applyDelta, snapshot} from './actuators';
+import {createShadow} from './shadow';
+import {createPublisher} from './publisher';
+import {Actuators, Config, Payload, Shadow, ShadowState, TelemetrySample} from './types';
 
-const {FW_VERSION, createState, currentSample, nextSample} = require('./telemetry');
-const {createActuators, applyDelta, snapshot} = require('./actuators');
-const {createShadow} = require('./shadow');
-const {createPublisher} = require('./publisher');
-
-function loadConfig() {
+function loadConfig(): Config {
     const configPath = path.join(__dirname, '..', 'config.json');
-    return JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Config;
+    if (raw.mode !== 'mock' && raw.mode !== 'aws') {
+        throw new Error(`config.mode non valido: ${raw.mode}`);
+    }
+    return raw;
 }
 
-function resolveTopic(topicTemplate, deviceId) {
+function resolveTopic(topicTemplate: string, deviceId: string): string {
     return topicTemplate.replace('{deviceId}', deviceId);
 }
 
-function buildPayload(deviceId, sample, actuators) {
+function buildPayload(deviceId: string, sample: TelemetrySample, actuators: Actuators): Payload {
     return {
         deviceId,
         timestamp: new Date().toISOString(),
         temperatura: sample.temperatura,
         umidita: sample.umidita,
         batteria: sample.batteria,
-        fw: FW_VERSION,
         led: actuators.led,
         fan: actuators.fan,
-        termostato: snapshot(actuators).termostato,
+        termostato: {...actuators.termostato},
+        fw: FW_VERSION,
     };
 }
 
-function buildShadowState(sample, actuators) {
+function buildShadowState(sample: TelemetrySample, actuators: Actuators): ShadowState {
     return {
         temperatura: sample.temperatura,
         umidita: sample.umidita,
@@ -40,18 +44,18 @@ function buildShadowState(sample, actuators) {
     };
 }
 
-async function main() {
+async function main(): Promise<void> {
     const config = loadConfig();
     const state = createState();
     const actuators = createActuators();
     const topic = resolveTopic(config.topic, config.deviceId);
     const {publisher, connection} = await createPublisher(config);
 
-    let shadow = null;
-    const onDelta = (delta) => {
+    let shadow: Shadow | null = null;
+    const onDelta = (delta: Record<string, unknown>): void => {
         const applicate = applyDelta(actuators, delta);
         if (applicate.length > 0 && shadow) {
-            shadow.report(buildShadowState(currentSample(state), actuators)).catch((err) => {
+            shadow.report(buildShadowState(currentSample(state), actuators)).catch((err: Error) => {
                 console.error(`[shadow] errore report: ${err.message}`);
             });
         }
@@ -82,13 +86,13 @@ async function main() {
         try {
             await publisher.publish(topic, buildPayload(config.deviceId, sample, actuators));
         } catch (err) {
-            console.error(`Errore publish: ${err.message}`);
+            console.error(`Errore publish: ${(err as Error).message}`);
         }
         if (shadow) {
             try {
                 await shadow.report(buildShadowState(sample, actuators));
             } catch (err) {
-                console.error(`Errore report shadow: ${err.message}`);
+                console.error(`Errore report shadow: ${(err as Error).message}`);
             }
         }
         await new Promise((resolve) => setTimeout(resolve, config.intervalMs));
