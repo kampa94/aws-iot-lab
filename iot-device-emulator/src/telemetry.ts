@@ -1,7 +1,7 @@
 // Generatore telemetria sample: condizionatore con sensore ambiente.
 // Stato random-walk; la temperatura reagisce al termostato e al fan.
 
-import {Actuators, TelemetrySample, TelemetryState, Thermostat} from './types';
+import {Actuators, TelemetrySample, Thermostat} from './types';
 
 export const FW_VERSION = '1.1.0';
 
@@ -21,7 +21,7 @@ function clamp(value: number, min: number, max: number): number {
     return Math.min(max, Math.max(min, value));
 }
 
-export function createState(): TelemetryState {
+export function createState(): TelemetrySample {
     return {
         temperature: 26,
         humidity: 55,
@@ -44,7 +44,7 @@ function deltaThermostat(temperature: number, thermostat: Thermostat, fan: boole
     return delta;
 }
 
-export function currentSample(state: TelemetryState): TelemetrySample {
+export function currentSample(state: TelemetrySample): TelemetrySample {
     return {
         temperature: Number(state.temperature.toFixed(2)),
         humidity: Number(state.humidity.toFixed(1)),
@@ -52,20 +52,24 @@ export function currentSample(state: TelemetryState): TelemetrySample {
     };
 }
 
-export function nextSample(state: TelemetryState, actuators: Actuators): TelemetrySample {
+export function nextSample(
+    state: TelemetrySample,
+    actuators: Actuators,
+    random: () => number = Math.random
+): TelemetrySample {
     const ac = deltaThermostat(state.temperature, actuators.thermostat, actuators.fan);
-    const rumore = (Math.random() - 0.5) * LIMITS.temperatura.passo;
+    const rumore = (random() - 0.5) * LIMITS.temperatura.passo;
     state.temperature = clamp(state.temperature + ac + rumore, LIMITS.temperatura.min, LIMITS.temperatura.max);
 
     // Raffreddando l'aria si deumidifica leggermente.
     const deumidifica = ac < 0 ? -0.2 : 0;
-    state.humidity = clamp(state.humidity + deumidifica + (Math.random() - 0.5) * LIMITS.umidita.passo, LIMITS.umidita.min, LIMITS.umidita.max);
+    state.humidity = clamp(state.humidity + deumidifica + (random() - 0.5) * LIMITS.umidita.passo, LIMITS.umidita.min, LIMITS.umidita.max);
 
     // Batteria: scarica base, maggiorata da compressore e ventola.
     let drain = 0.02;
     if (actuators.thermostat.state !== 'off') drain += 0.03;
     if (actuators.fan) drain += 0.02;
-    state.battery = clamp(state.battery - Math.random() * drain, 0, 100);
+    state.battery = clamp(state.battery - random() * drain, 0, 100);
 
     return currentSample(state);
 }

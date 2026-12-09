@@ -3,8 +3,13 @@
   "version": "0.1.0",
   "description": "Emulatore condizionatore IoT in TypeScript: telemetria sample, Device Shadow, MQTT verso AWS IoT Core",
   "main": "dist/index.js",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.js",
     "start": "tsc && node --env-file-if-exists=.env dist/index.js"
   },
   "dependencies": {

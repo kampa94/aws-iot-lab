@@ -2,16 +2,20 @@
 // Usa il client shadow dell'SDK sulla connessione MQTT condivisa.
 
 import {mqtt, iotshadow} from 'aws-iot-device-sdk-v2';
-import {Shadow, ShadowState} from './types';
+import {Shadow, ShadowDelta, ShadowDeltaHandler, ShadowState} from './types';
+import {errorMessage} from './errors';
+
+function isRecord(value: unknown): value is ShadowDelta {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 export function createShadow(
     connection: mqtt.MqttClientConnection,
-    deviceId: string,
-    onDelta: (delta: Record<string, unknown>) => void
+    deviceId: string
 ): Shadow {
     const client = new iotshadow.IotShadowClient(connection);
 
-    async function subscribe(): Promise<void> {
+    async function subscribe(onDelta: ShadowDeltaHandler): Promise<void> {
         await client.subscribeToShadowDeltaUpdatedEvents(
             {thingName: deviceId},
             mqtt.QoS.AtLeastOnce,
@@ -20,9 +24,19 @@ export function createShadow(
                     console.error('[shadow] errore delta:', error.toString());
                     return;
                 }
-                const delta = (event && event.state) || {};
+                const eventState: unknown = event?.state;
+                if (eventState !== undefined && eventState !== null && !isRecord(eventState)) {
+                    console.error(`[shadow] delta non valido per ${deviceId}: atteso un oggetto`);
+                    return;
+                }
+                const delta: ShadowDelta = isRecord(eventState) ? eventState : {};
                 console.log(`[shadow] delta desired: ${JSON.stringify(delta)}`);
-                onDelta(delta as Record<string, unknown>);
+                // Il client SDK non attende il callback: aggancio sempre la rejection.
+                void Promise.resolve()
+                    .then(() => onDelta(delta))
+                    .catch((callbackError: unknown) => {
+                        console.error(`[shadow] errore applicazione delta per ${deviceId}: ${errorMessage(callbackError)}`);
+                    });
             }
         );
         console.log('[shadow] sottoscritto ai delta');
@@ -39,5 +53,5 @@ export function createShadow(
         console.log(`[shadow] reported: ${JSON.stringify(reportState)}`);
     }
 
-    return {subscribe: subscribe, publish};
+    return {subscribe, publish};
 }

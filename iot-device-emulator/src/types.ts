@@ -3,23 +3,21 @@
 export type DeviceMode = 'mock' | 'aws';
 
 export const THERMOSTAT_STATES = ['off', 'cool', 'heat'] as const;
-export type thermostatState = typeof THERMOSTAT_STATES[number];
+export type ThermostatState = typeof THERMOSTAT_STATES[number];
+
+export function isThermostatState(value: unknown): value is ThermostatState {
+    return typeof value === 'string' && (THERMOSTAT_STATES as readonly string[]).includes(value);
+}
 
 export interface Thermostat {
     setpoint: number;
-    state: thermostatState;
+    state: ThermostatState;
 }
 
 export interface Actuators {
     led: boolean;
     fan: boolean;
     thermostat: Thermostat;
-}
-
-export interface TelemetryState {
-    temperature: number;
-    humidity: number;
-    battery: number;
 }
 
 export interface TelemetrySample {
@@ -45,6 +43,16 @@ export interface ShadowState extends TelemetrySample {
     thermostat: Thermostat;
 }
 
+// Delta desired serializzabile; la ricezione MQTT resta validata come unknown.
+export interface DesiredState {
+    led?: boolean;
+    fan?: boolean;
+    thermostat?: Partial<Thermostat>;
+}
+
+export type ShadowDelta = Record<string, unknown>;
+export type ShadowDeltaHandler = (delta: ShadowDelta) => void | Promise<void>;
+
 export interface AwsCerts {
     certificatePath: string;
     privateKeyPath: string;
@@ -57,16 +65,24 @@ export interface AwsConfig {
     certs: AwsCerts;
 }
 
-export interface Config {
+interface BaseConfig {
     deviceId: string;
     intervalMs: number;
-    mode: DeviceMode;
     topic: string;
+}
+
+export interface MockConfig extends BaseConfig {
+    mode: 'mock';
+    // Il blocco può restare nel file anche quando non viene usato.
+    aws?: AwsConfig;
+}
+
+export interface AwsModeConfig extends BaseConfig {
+    mode: 'aws';
     aws: AwsConfig;
 }
 
-// Forma di config.json: l'endpoint non c'è, arriva da AWS_IOT_ENDPOINT.
-export type ConfigFile = Omit<Config, 'aws'> & { aws: Omit<AwsConfig, 'endpoint'> };
+export type Config = MockConfig | AwsModeConfig;
 
 export interface IPublisher {
     publish(topic: string, payload: Payload): Promise<void>;
@@ -75,7 +91,7 @@ export interface IPublisher {
 }
 
 export interface Shadow {
-    subscribe(): Promise<void>;
+    subscribe(onDelta: ShadowDeltaHandler): Promise<void>;
 
     publish(state: ShadowState): Promise<void>;
 }

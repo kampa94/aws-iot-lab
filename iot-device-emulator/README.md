@@ -13,24 +13,30 @@ Progetto in TypeScript: `npm run start` compila (`tsc` → `dist/`) e avvia. Ser
 npm install
 npm run start          # compila + loop telemetrie
 npm run start -- --setpoint 20 --stato cool --fan true   # aggiorna il desired
+npm run start -- --help                                # mostra i flag disponibili
 npm run build          # solo compilazione
+npm run typecheck      # controllo TypeScript senza emissione
+npm test               # build + test con runner nativo node:test
 ```
 
 Esempio di output (mock):
 
 ```
-[mock] devices/ac-01/data {"deviceId":"ac-01","timestamp":"2026-12-09T10:00:00.000Z","temperatura":26.1,"umidita":55.5,"batteria":99.99,"led":false,"fan":false,"thermostat":{"setpoint":22,"state":"off"},"fw":"1.1.0"}
+[mock] devices/ac-01/data {"deviceId":"ac-01","timestamp":"2026-12-09T10:00:00.000Z","temperature":26.1,"humidity":55.5,"battery":99.99,"led":false,"fan":false,"thermostat":{"setpoint":22,"state":"off"},"fw":"1.1.0"}
 ```
 
 Config in `config.json`:
 
 | Campo | Descrizione |
 |---|---|
-| `deviceId` | Identificativo del dispositivo |
-| `intervalMs` | Intervallo tra letture |
+| `deviceId` | Identificativo del dispositivo, non vuoto |
+| `intervalMs` | Intervallo tra letture, intero maggiore di 0 |
 | `mode` | `"mock"` o `"aws"` |
-| `topic` | Template topic, `{deviceId}` sostituito a runtime |
-| `aws.certs` | Percorsi dei tre file PEM in `certs` |
+| `topic` | Template topic con esattamente un placeholder `{deviceId}` |
+| `aws.port` | Porta MQTT opzionale, tra 1 e 65535 (default 8883) |
+| `aws.certs` | Percorsi dei tre file PEM, risolti rispetto alla directory di `config.json` |
+
+Il blocco `aws` è obbligatorio in modalità `"aws"`; in modalità `"mock"` può essere omesso o mantenuto. I certificati e l'endpoint sono obbligatori per la connessione AWS.
 
 L'endpoint IoT Core non sta in `config.json`: sta in `.env`, insieme alla region. `npm run start` carica `.env` con `--env-file-if-exists`:
 
@@ -50,17 +56,19 @@ Template: `cp .env.example .env`.
 
 Il dispositivo pubblica su `devices/{deviceId}/data` con QoS 1.
 
-Payload: `deviceId`, `timestamp` (ISO 8601), `temperatura` (°C), `umidita` (%), `batteria` (%), `led`, `fan`, `termostato` (`setpoint`, `stato` = off/cool/heat), `fw`.
+Payload: `deviceId`, `timestamp` (ISO 8601), `temperature` (°C), `humidity` (%), `battery` (%), `led`, `fan`, `thermostat` (`setpoint`, `state` = off/cool/heat), `fw`.
 
 ## Device Shadow
 
-L'emulatore applica i delta `state.desired` ricevuti dal cloud e riporta in `state.reported` solo quando un delta viene applicato. Il termostato modifica la temperatura simulata: con `state: "cool"` l'ambiente scende verso il setpoint (il `fan` accelera lo scambio).
+L'emulatore applica i delta `state.desired` ricevuti dal cloud e riporta in `state.reported` solo quando un delta modifica effettivamente gli attuatori. Il termostato modifica la temperatura simulata: con `state: "cool"` l'ambiente scende verso il setpoint (il `fan` accelera lo scambio).
 
 Settare un desired (es. accendi cooling):
 
 ```bash
 npm run start -- --setpoint 20 --stato cool --fan true
 ```
+
+I flag accettano un solo valore e non possono essere duplicati. La modalità `"mock"` stampa il payload desired senza invocare AWS CLI; in modalità `"aws"` è necessaria `AWS_REGION`.
 
 In alternativa, la stessa operazione con la AWS CLI (i comandi eseguiti a mano richiedono `AWS_REGION` nell'ambiente, o il flag `--region`):
 

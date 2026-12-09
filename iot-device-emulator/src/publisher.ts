@@ -27,7 +27,7 @@ function createMqttConnection(awsConfig: AwsConfig, deviceId: string): mqtt.Mqtt
             awsConfig.certs.privateKeyPath
         )
             .with_endpoint(awsConfig.endpoint)
-            .with_port(awsConfig.port || 8883)
+            .with_port(awsConfig.port ?? 8883)
             // Il clientId deve coincidere con il nome della thing: la policy
             // IoT Core permette iot:Connect solo per client/$${iot:Connection.Thing.ThingName}.
             .with_client_id(deviceId)
