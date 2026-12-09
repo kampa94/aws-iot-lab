@@ -1,0 +1,10 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# Artefatto Lambda rigenerabile
+lambda.zip
+
+# IDE
+.idea/
