@@ -50,7 +50,6 @@ test("one-shot status produces the real JSON for a single execution", async () =
   assert.equal(result.code, 0);
   assert.equal(result.stderr, "");
   assert.deepEqual(JSON.parse(result.stdout), {
-    deviceId: "nesxpressed-device-0001",
     timestamp: "2027-01-01T00:00:00.000Z",
     event: "status",
     state: "off",

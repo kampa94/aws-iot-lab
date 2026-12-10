@@ -69,18 +69,18 @@ npm start -- refill-coffee --amount 20
 
 Le opzioni brevi restano `-b` per `--beverage` e `-q` per `--amount`.
 
-Ogni comando pubblica su stdout una riga JSON con `deviceId`, `timestamp`, `event`, `state`, `waterMl`, `coffeeG`, `temperatureC` ed `espressosBrewed`. Gli errori attesi vanno su stderr senza stack trace. Help e versione terminano con codice 0; errori di parsing e dominio terminano con codice 1.
+Ogni comando pubblica su stdout una riga JSON con `timestamp`, `event`, `state`, `waterMl`, `coffeeG`, `temperatureC` ed `espressosBrewed`. In modalità `aws` l'identità del device viaggia nel topic MQTT e nel clientId, non nel payload. Gli errori attesi vanno su stderr senza stack trace. Help e versione terminano con codice 0; errori di parsing e dominio terminano con codice 1.
 
 Esempio di `status` con la configurazione fornita:
 
 ```json
-{"deviceId":"nesxpressed-device-0001","timestamp":"2026-12-10T12:08:22.946Z","event":"status","state":"off","waterMl":750,"coffeeG":200,"temperatureC":20,"espressosBrewed":0}
+{"timestamp":"2026-12-10T12:08:22.946Z","event":"status","state":"off","waterMl":750,"coffeeG":200,"temperatureC":20,"espressosBrewed":0}
 ```
 
 Esempio di `brew --beverage espresso`:
 
 ```json
-{"deviceId":"nesxpressed-device-0001","timestamp":"2026-12-10T12:08:23.726Z","event":"brew_completed","state":"ready","waterMl":720,"coffeeG":192,"temperatureC":93,"espressosBrewed":1}
+{"timestamp":"2026-12-10T12:08:23.726Z","event":"brew_completed","state":"ready","waterMl":720,"coffeeG":192,"temperatureC":93,"espressosBrewed":1}
 ```
 
 Il timestamp cambia a ogni esecuzione. Le quantità mostrate derivano dallo stato realmente raggiunto, non da un messaggio predefinito.

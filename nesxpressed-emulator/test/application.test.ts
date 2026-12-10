@@ -25,22 +25,16 @@ function createService(
 ) {
   const publisher = new MockPublisher();
   const machine = new CoffeeMachine(configuration);
-  const service = new CoffeeService(
-    machine,
-    "test-device",
-    publisher,
-    new FixedClock(),
-  );
+  const service = new CoffeeService(machine, publisher, new FixedClock());
   return { service, publisher, machine };
 }
 
-test("status publishes a complete DTO with injected clock and deviceId", () => {
+test("status publishes a complete DTO with injected clock", () => {
   const { service, publisher } = createService();
   service.status();
 
   assert.equal(publisher.publications.length, 1);
   assert.deepEqual(publisher.publications[0], {
-    deviceId: "test-device",
     timestamp: "2027-01-01T00:00:00.000Z",
     event: "status",
     state: "off",
@@ -162,7 +156,6 @@ test("console adapter serializes exactly one JSON document per line", () => {
     output += text;
   });
   const telemetry = {
-    deviceId: "another-device",
     timestamp: "2027-01-01T00:00:00.000Z",
     event: "status",
     state: "off",

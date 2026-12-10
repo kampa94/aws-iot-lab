@@ -81,6 +81,7 @@ function createMqttConnection(
  * Delivery is fire-and-forget: no buffering, no retry, no queue.
  */
 export class AwsIotTelemetryPublisher implements TelemetryPublisher {
+  private readonly clientId: string;
   private readonly topicTemplate: string;
   private readonly writeErr: (text: string) => void;
   private readonly connection: MqttConnectionPort;
@@ -91,6 +92,7 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
     options: AwsIotPublisherOptions,
     factory: MqttConnectionFactory = createMqttConnection,
   ) {
+    this.clientId = options.clientId;
     this.topicTemplate = options.topicTemplate;
     this.writeErr =
       options.writeErr ??
@@ -114,7 +116,7 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
       return;
     }
 
-    const topic = resolveTopic(this.topicTemplate, telemetry.deviceId);
+    const topic = resolveTopic(this.topicTemplate, this.clientId);
     try {
       const operation = this.connection.publish(
         topic,

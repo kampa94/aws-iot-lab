@@ -66,7 +66,6 @@ class FakeConnection implements MqttConnectionPort {
 
 function telemetry(): Readonly<Telemetry> {
   return Object.freeze({
-    deviceId: "dev-1",
     timestamp: "2027-01-01T00:00:00.000Z",
     event: "status" as const,
     state: "ready" as const,

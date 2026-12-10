@@ -200,12 +200,7 @@ function createScheduledHarness() {
   const output = new PassThrough();
   const publisher = new RecordingPublisher();
   const machine = new CoffeeMachine(machineConfiguration());
-  const service = new CoffeeService(
-    machine,
-    "scheduler-test-device",
-    publisher,
-    new FixedClock(),
-  );
+  const service = new CoffeeService(machine, publisher, new FixedClock());
   const scheduler = new FakeScheduler();
   let stderr = "";
   const start = (tickMs = 12_000, telemetryIntervalMs = 5000) =>

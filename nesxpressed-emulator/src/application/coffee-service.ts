@@ -34,18 +34,15 @@ export interface CliHandler {
  */
 export class CoffeeService implements CliHandler {
   private readonly machine: CoffeeMachine;
-  private readonly deviceId: string;
   private readonly publisher: TelemetryPublisher;
   private readonly clock: Clock;
 
   public constructor(
     machine: CoffeeMachine,
-    deviceId: string,
     publisher: TelemetryPublisher,
     clock: Clock,
   ) {
     this.machine = machine;
-    this.deviceId = deviceId;
     this.publisher = publisher;
     this.clock = clock;
   }
@@ -128,7 +125,6 @@ export class CoffeeService implements CliHandler {
     snapshot: Readonly<MachineSnapshot>,
   ): Readonly<Telemetry> {
     return Object.freeze({
-      deviceId: this.deviceId,
       timestamp: this.clock.now().toISOString(),
       event,
       state: snapshot.state,

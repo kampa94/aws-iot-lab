@@ -90,12 +90,7 @@ export function composeApplication(
   );
   const machine = new CoffeeMachine(configuration.machine);
   const publisher = createTelemetryPublisher(configuration, writeOut, writeErr);
-  const service = new CoffeeService(
-    machine,
-    configuration.deviceId,
-    publisher,
-    clock,
-  );
+  const service = new CoffeeService(machine, publisher, clock);
 
   return {
     configuration,

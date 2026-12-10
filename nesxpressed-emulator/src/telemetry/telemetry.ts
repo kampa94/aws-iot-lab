@@ -11,7 +11,6 @@ export type TelemetryEvent =
 
 /** JSON DTO published by handlers and the periodic simulation. */
 export interface Telemetry {
-  readonly deviceId: string;
   readonly timestamp: string;
   readonly event: TelemetryEvent;
   readonly state: CoffeeMachineState;
