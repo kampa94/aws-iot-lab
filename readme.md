@@ -28,5 +28,5 @@ Ogni macchina possiede lo stesso certificato, ma può essere sostituito.
 1. creato con ai. richiesto di farlo in funzione di crescere. imposto di usase TS e commander
 2. semplice smoke test utilizzando il certificato "di fabbrica"
 3. scelto di utilizzare Timestream per storage.  valutato anche dynamo e s3: nessuno dei due soddisfa insieme il monitoraggio in realtime e le query temporali con aggregazioni, che Timestream offre nativamente.  
-scelto di usare dimension definite per salvare in db * come dimension. ma ho deciso di rimuovere  il device id dalla telemetria. l id verra preso dal topic.
+scelto di usare dimension definite per salvare in db * come dimension. ma ho deciso di rimuovere  il device id dalla telemetria. l id verra preso dal topic.  per ora ho messo retention 2h e magnetic retenction 30gg per risparmiare ma andrebbe qualcosa come 24h e 365gg
 4. 
