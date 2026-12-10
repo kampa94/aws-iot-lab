@@ -29,3 +29,12 @@ Ogni macchina possiede lo stesso certificato, ma può essere sostituito.
 2. semplice smoke test utilizzando il certificato "di fabbrica"
 3. utilizzato dynamo perche aws non supporta timestream LiveAnalytics per i nuovi account. Per ovviare alle aggregazoni ho scelto di usare cloudwatch metrics.  Se necessario realtime in futuro: o lambda o app monitor solo per gestire in visualizzazione il primi 60sec
 4. creato un backend con nestjs. semplice inizialmente ma permette di aggiungere funzioni aggiuntive in modo pulito  realizzata anche interfaccia grafica basilare
+
+### Sprint 2
+1. implementazione di flusso di onboarding
+2. implementazione della digital twin
+3. aggiunta api per modificare desired state
+4. scrittura di un frontend multipiattaforma
+
+
+
