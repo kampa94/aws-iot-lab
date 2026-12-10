@@ -47,6 +47,11 @@ resource "aws_iam_role_policy" "iot_dynamodb_writer" {
         Action   = "dynamodb:PutItem"
         Resource = aws_dynamodb_table.telemetry.arn
       },
+      {
+        Effect   = "Allow"
+        Action   = "cloudwatch:PutMetricData"
+        Resource = "*"
+      },
     ]
   })
 }

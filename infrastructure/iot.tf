@@ -50,4 +50,36 @@ resource "aws_iot_topic_rule" "telemetry_to_dynamodb" {
       table_name = aws_dynamodb_table.telemetry.name
     }
   }
+
+  cloudwatch_metric {
+    metric_namespace = var.project
+    metric_name      = "waterMl"
+    metric_value     = "$${waterMl}"
+    metric_unit      = "Count"
+    role_arn         = aws_iam_role.iot_dynamodb_writer.arn
+  }
+
+  cloudwatch_metric {
+    metric_namespace = var.project
+    metric_name      = "coffeeG"
+    metric_value     = "$${coffeeG}"
+    metric_unit      = "Count"
+    role_arn         = aws_iam_role.iot_dynamodb_writer.arn
+  }
+
+  cloudwatch_metric {
+    metric_namespace = var.project
+    metric_name      = "temperatureC"
+    metric_value     = "$${temperatureC}"
+    metric_unit      = "None"
+    role_arn         = aws_iam_role.iot_dynamodb_writer.arn
+  }
+
+  cloudwatch_metric {
+    metric_namespace = var.project
+    metric_name      = "espressosBrewed"
+    metric_value     = "$${espressosBrewed}"
+    metric_unit      = "Count"
+    role_arn         = aws_iam_role.iot_dynamodb_writer.arn
+  }
 }
