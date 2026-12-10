@@ -1,0 +1,28 @@
+{
+  "deviceId": "nesxpressed-device-0001",
+  "telemetryIntervalMs": 5000,
+  "machine": {
+    "ambientTemperatureC": 20,
+    "targetTemperatureC": 93,
+    "heatingRateCPerSecond": 10,
+    "waterCapacityMl": 1000,
+    "coffeeCapacityG": 250,
+    "initialWaterMl": 750,
+    "initialCoffeeG": 200
+  },
+  "espressoRecipe": {
+    "waterMl": 30,
+    "coffeeG": 8,
+    "durationMs": 3000
+  },
+  "simulation": {
+    "tickMs": 1000
+  },
+  "certs": {
+    "factory": {
+      "certificate": "certs/factory/device.crt",
+      "privateKey": "certs/factory/device.key",
+      "ca": "certs/factory/ca.crt"
+    }
+  }
+}

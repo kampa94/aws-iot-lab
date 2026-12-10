@@ -1,0 +1,104 @@
+/** nExpressed process entry point and lifecycle. */
+
+import type { Readable, Writable } from "node:stream";
+
+import { startInteractive } from "./cli/interactive";
+import { runProgram } from "./cli/execution";
+import { createStaticProgram } from "./cli/program";
+import type { CompositionDependencies } from "./composition";
+import {
+  composeApplication,
+  defaultConfigurationPath,
+} from "./composition";
+
+export interface StartupOptions extends CompositionDependencies {
+  readonly configurationPath?: string;
+  readonly input?: Readable;
+  readonly output?: Writable;
+}
+
+/** True when the module is executed directly rather than imported. */
+export function isExecutedAsMain(): boolean {
+  return require.main === module;
+}
+
+function needsStaticParsing(args: string[]): boolean {
+  if (args[0] === "help" || args.includes("--help") || args.includes("-h")) {
+    return true;
+  }
+  return (
+    args.length === 1 && (args[0] === "--version" || args[0] === "-V")
+  );
+}
+
+/**
+ * Composes the application and runs the requested mode.
+ * It never calls `process.exit`: main only sets `exitCode`.
+ */
+export async function startCli(
+  argv: string[] = process.argv,
+  options: StartupOptions = {},
+): Promise<number> {
+  const writeOut =
+    options.writeOut ??
+    ((text: string) => {
+      process.stdout.write(text);
+    });
+  const writeErr =
+    options.writeErr ??
+    ((text: string) => {
+      process.stderr.write(text);
+    });
+  const args = argv.slice(2);
+
+  if (needsStaticParsing(args)) {
+    return await runProgram(
+      createStaticProgram({ writeOut, writeErr }),
+      args,
+      writeErr,
+    );
+  }
+
+  try {
+    const application = composeApplication(
+      options.configurationPath ?? defaultConfigurationPath(),
+      {
+        ...(options.clock === undefined ? {} : { clock: options.clock }),
+        writeOut,
+        writeErr,
+      },
+    );
+    if (args.length === 0) {
+      await startInteractive({
+        createProgram: application.createProgram,
+        service: application.service,
+        tickMs: application.configuration.simulation.tickMs,
+        telemetryIntervalMs: application.configuration.telemetryIntervalMs,
+        ...(options.input === undefined ? {} : { input: options.input }),
+        ...(options.output === undefined ? {} : { output: options.output }),
+        writeOut,
+        writeErr,
+      });
+      return 0;
+    }
+
+    return await runProgram(
+      application.createProgram(),
+      args,
+      writeErr,
+    );
+  } catch (error) {
+    if (error instanceof Error) {
+      writeErr(`nesxpressed: ${error.message}\n`);
+    } else {
+      writeErr("nesxpressed: unknown error.\n");
+    }
+    return 1;
+  }
+}
+
+if (isExecutedAsMain()) {
+  void startCli().then((code) => {
+    process.exitCode = code;
+  });
+}

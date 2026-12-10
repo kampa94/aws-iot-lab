@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
+import { test } from "node:test";
+
+import { composeApplication } from "../src/composition";
+import { startCli } from "../src/index";
+import { FixedClock, projectFile } from "./support/helpers";
+
+interface StartOverrides {
+  configurationPath?: string;
+  clock?: FixedClock;
+}
+
+async function runOneShot(args: string[], overrides: StartOverrides = {}) {
+  let stdout = "";
+  let stderr = "";
+  const code = await startCli(["node", "nesxpressed", ...args], {
+    clock: overrides.clock ?? new FixedClock(),
+    ...(overrides.configurationPath === undefined
+      ? {}
+      : { configurationPath: overrides.configurationPath }),
+    writeOut: (text) => {
+      stdout += text;
+    },
+    writeErr: (text) => {
+      stderr += text;
+    },
+  });
+  return { code, stdout, stderr };
+}
+
+test("composition root creates and validates all collaborators", () => {
+  const application = composeApplication(projectFile("config.json"), {
+    clock: new FixedClock(),
+    writeOut: () => {},
+    writeErr: () => {},
+  });
+
+  assert.equal(application.configuration.deviceId, "nesxpressed-device-0001");
+  assert.match(application.certificate.fingerprintSha256, /^[0-9A-F:]+$/);
+  assert.equal(typeof application.createProgram, "function");
+});
+
+test("one-shot status produces the real JSON for a single execution", async () => {
+  const result = await runOneShot(["status"]);
+
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), {
+    deviceId: "nesxpressed-device-0001",
+    timestamp: "2027-01-01T00:00:00.000Z",
+    event: "status",
+    state: "off",
+    waterMl: 750,
+    coffeeG: 200,
+    temperatureC: 20,
+    espressosBrewed: 0,
+  });
+});
+
+test("one-shot brew completes the cycle and shows actual success", async () => {
+  const result = await runOneShot(["brew", "--beverage", "espresso"]);
+  const telemetry = JSON.parse(result.stdout) as Record<string, unknown>;
+
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
+  assert.equal(telemetry.event, "brew_completed");
+  assert.equal(telemetry.state, "ready");
+  assert.equal(telemetry.temperatureC, 93);
+  assert.equal(telemetry.waterMl, 720);
+  assert.equal(telemetry.coffeeG, 192);
+  assert.equal(telemetry.espressosBrewed, 1);
+});
+
+test("help and version remain exit 0 through composition", async () => {
+  const help = await runOneShot(["--help"]);
+  const version = await runOneShot(["--version"]);
+
+  assert.equal(help.code, 0);
+  assert.match(help.stdout, /Usage: nesxpressed/);
+  assert.equal(help.stderr, "");
+  assert.equal(version.code, 0);
+  assert.equal(version.stdout.trim(), "0.1.0");
+  assert.equal(version.stderr, "");
+});
+
+test("help and version bypass missing configuration and expired certificates", async () => {
+  const missingPath = "/tmp/opencode/config-does-not-exist.json";
+  for (const args of [["--help"], ["--version"]]) {
+    const missing = await runOneShot(args, { configurationPath: missingPath });
+    const expired = await runOneShot(args, {
+      clock: new FixedClock("2040-01-01T00:00:00.000Z"),
+    });
+
+    for (const result of [missing, expired]) {
+      assert.equal(result.code, 0);
+      assert.equal(result.stderr, "");
+      if (args[0] === "--help") {
+        assert.match(result.stdout, /Usage: nesxpressed/);
+        assert.equal((result.stdout.match(/Usage:/g) ?? []).length, 1);
+      } else {
+        assert.equal(result.stdout.trim(), "0.1.0");
+      }
+    }
+  }
+});
+
+test("command help bypasses runtime composition without duplicate output", async () => {
+  for (const args of [["brew", "--help"], ["help", "brew"]]) {
+    const result = await runOneShot(args, {
+      configurationPath: "/tmp/opencode/config-does-not-exist.json",
+    });
+
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, "");
+    assert.match(result.stdout, /Usage: nesxpressed brew/);
+    assert.equal((result.stdout.match(/Usage:/g) ?? []).length, 1);
+  }
+});
+
+test("domain and parsing errors exit 1 without a stack", async () => {
+  const domain = await runOneShot(["refill-water", "--amount", "251"]);
+  const parsing = await runOneShot(["refill-water", "--amount", "0"]);
+
+  assert.equal(domain.code, 1);
+  assert.match(domain.stderr, /\[WATER_CAPACITY_EXCEEDED\]/);
+  assert.doesNotMatch(domain.stderr, /\n\s+at /);
+  assert.equal(domain.stdout, "");
+  assert.equal(parsing.code, 1);
+  assert.match(parsing.stderr, /invalid amount/);
+  assert.doesNotMatch(parsing.stderr, /\n\s+at /);
+});
+
+test("a configuration error does not produce a stack", async () => {
+  const result = await runOneShot(["status"], {
+    configurationPath: "/tmp/opencode/config-does-not-exist.json",
+  });
+
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /Cannot read configuration/);
+  assert.doesNotMatch(result.stderr, /\n\s+at /);
+  assert.equal(result.stdout, "");
+});
+
+test("two one-shot executions do not share persistence", async () => {
+  const first = await runOneShot(["brew", "--beverage", "espresso"]);
+  const second = await runOneShot(["status"]);
+
+  assert.equal(
+    (JSON.parse(first.stdout) as { espressosBrewed: number }).espressosBrewed,
+    1,
+  );
+  assert.equal(
+    (JSON.parse(second.stdout) as { espressosBrewed: number }).espressosBrewed,
+    0,
+  );
+});
+
+test("scripted input crosses the REPL with one machine and closes timers", async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let stdout = "";
+  let stderr = "";
+  const startup = startCli(["node", "nesxpressed"], {
+    clock: new FixedClock(),
+    input,
+    output,
+    writeOut: (text) => {
+      stdout += text;
+    },
+    writeErr: (text) => {
+      stderr += text;
+    },
+  });
+  input.end("power-on\nstatus\nexit\n");
+
+  const code = await startup;
+  assert.equal(code, 0);
+  assert.equal(stderr, "");
+  assert.match(stdout, /Interactive mode/);
+  const documents = stdout
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => {
+      const document = JSON.parse(line) as { event: string; state: string };
+      return { event: document.event, state: document.state };
+    });
+  assert.deepEqual(documents, [
+    { event: "power_on", state: "heating" },
+    { event: "status", state: "heating" },
+  ]);
+});
+
+test("EOF closes the REPL only after completing received lines", async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let stdout = "";
+  let stderr = "";
+  const startup = startCli(["node", "nesxpressed"], {
+    clock: new FixedClock(),
+    input,
+    output,
+    writeOut: (text) => {
+      stdout += text;
+    },
+    writeErr: (text) => {
+      stderr += text;
+    },
+  });
+  input.end("status\n");
+
+  assert.equal(await startup, 0);
+  assert.equal(stderr, "");
+  assert.match(stdout, /"event":"status"/);
+});

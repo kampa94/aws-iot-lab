@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env
+
+# Note: certs/factory must NOT be ignored.
+# It contains the shared static PEM fixtures for the factory certificate.
