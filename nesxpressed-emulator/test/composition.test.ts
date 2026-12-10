@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 
+import { AWS_IOT_ENDPOINT_VARIABLE } from "../src/config/configuration";
 import { composeApplication } from "../src/composition";
 import { startCli } from "../src/index";
 import { FixedClock, projectFile } from "./support/helpers";
@@ -129,6 +132,37 @@ test("domain and parsing errors exit 1 without a stack", async () => {
   assert.equal(parsing.code, 1);
   assert.match(parsing.stderr, /invalid amount/);
   assert.doesNotMatch(parsing.stderr, /\n\s+at /);
+});
+
+test("aws telemetry mode without an endpoint fails at startup", async () => {
+  const raw = JSON.parse(
+    readFileSync(projectFile("config.json"), "utf8"),
+  ) as Record<string, unknown>;
+  raw.telemetry = {
+    mode: "aws",
+    topic: "devices/{deviceId}/telemetry",
+    endpoint: null,
+  };
+  const directory = mkdtempSync(join("/tmp/opencode", "nesxpressed-aws-"));
+  const path = join(directory, "config.json");
+  const previous = process.env[AWS_IOT_ENDPOINT_VARIABLE];
+  try {
+    writeFileSync(path, JSON.stringify(raw), "utf8");
+    delete process.env[AWS_IOT_ENDPOINT_VARIABLE];
+
+    const result = await runOneShot(["status"], { configurationPath: path });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /telemetry\.endpoint/);
+    assert.match(result.stderr, new RegExp(AWS_IOT_ENDPOINT_VARIABLE));
+    assert.doesNotMatch(result.stderr, /\n\s+at /);
+    assert.equal(result.stdout, "");
+  } finally {
+    if (previous !== undefined) {
+      process.env[AWS_IOT_ENDPOINT_VARIABLE] = previous;
+    }
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("a configuration error does not produce a stack", async () => {

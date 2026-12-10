@@ -11,17 +11,51 @@ export interface FactoryCertificatePaths {
   readonly ca: string;
 }
 
+/** Selected telemetry destination; only `aws` needs a cloud endpoint. */
+export type TelemetryMode = "console" | "aws";
+
+/** Default topic template; `{deviceId}` is expanded at publish time. */
+export const DEFAULT_TELEMETRY_TOPIC = "devices/{deviceId}/telemetry";
+
+/** Default AWS IoT mTLS files, relative to the configuration file. */
+export const DEFAULT_AWS_CERTIFICATE_PATHS: FactoryCertificatePaths = {
+  certificate: "certs/aws/device.crt",
+  privateKey: "certs/aws/device.key",
+  ca: "certs/aws/AmazonRootCA1.pem",
+};
+
+/** Endpoint variable used when the configuration file omits it. */
+export const AWS_IOT_ENDPOINT_VARIABLE = "AWS_IOT_ENDPOINT";
+
+/**
+ * Validated telemetry section. The union makes the endpoint mandatory only in
+ * `aws` mode, so the composition root never narrows a partial value.
+ */
+export type TelemetryConfiguration =
+  | {
+      readonly mode: "console";
+      readonly topic: string;
+      readonly endpoint: undefined;
+    }
+  | {
+      readonly mode: "aws";
+      readonly topic: string;
+      readonly endpoint: string;
+    };
+
 /** Complete validated configuration with absolute paths. */
 export interface ApplicationConfiguration {
   readonly filePath: string;
   readonly deviceId: string;
   readonly telemetryIntervalMs: number;
+  readonly telemetry: TelemetryConfiguration;
   readonly machine: MachineConfiguration;
   readonly simulation: {
     readonly tickMs: number;
   };
   readonly certs: {
     readonly factory: FactoryCertificatePaths;
+    readonly aws: FactoryCertificatePaths;
   };
 }
 
@@ -99,8 +133,80 @@ function nonEmptyString(
   return value.trim();
 }
 
+function optionalObject(value: unknown, field: string): JsonObject | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  return asObject(value, field);
+}
+
+function optionalNonEmptyString(
+  object: JsonObject | undefined,
+  key: string,
+  path: string,
+): string | undefined {
+  const value = object?.[key];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw invalidField(path, value, "a non-empty string");
+  }
+  return value.trim();
+}
+
 function resolvedPath(base: string, path: string): string {
   return isAbsolute(path) ? resolve(path) : resolve(base, path);
+}
+
+function telemetryMode(object: JsonObject | undefined): TelemetryMode {
+  const value = object?.mode;
+  if (value === undefined) {
+    return "console";
+  }
+  if (value !== "console" && value !== "aws") {
+    throw invalidField("telemetry.mode", value, '"console" or "aws"');
+  }
+  return value;
+}
+
+function telemetryTopic(object: JsonObject | undefined): string {
+  const topic =
+    optionalNonEmptyString(object, "topic", "telemetry.topic") ??
+    DEFAULT_TELEMETRY_TOPIC;
+  if (/[{}]/.test(topic.replaceAll("{deviceId}", ""))) {
+    throw new ConfigurationError(
+      `Invalid configuration: field "telemetry.topic" may only use the "{deviceId}" placeholder; received value: ${JSON.stringify(topic)}.`,
+    );
+  }
+  return topic;
+}
+
+/** Prefers the configured endpoint, then the environment variable. */
+function awsEndpoint(configured: string | undefined): string {
+  if (configured !== undefined) {
+    return configured;
+  }
+  const fromEnvironment = process.env[AWS_IOT_ENDPOINT_VARIABLE]?.trim();
+  if (fromEnvironment !== undefined && fromEnvironment.length > 0) {
+    return fromEnvironment;
+  }
+  throw new ConfigurationError(
+    `Invalid configuration: field "telemetry.endpoint" is required when "telemetry.mode" is "aws"; set it in the configuration file or in the ${AWS_IOT_ENDPOINT_VARIABLE} environment variable.`,
+  );
+}
+
+function certificatePath(
+  object: JsonObject | undefined,
+  key: "certificate" | "privateKey" | "ca",
+  path: string,
+  base: string,
+): string {
+  return resolvedPath(
+    base,
+    optionalNonEmptyString(object, key, path) ??
+      DEFAULT_AWS_CERTIFICATE_PATHS[key],
+  );
 }
 
 /** Loads and validates the file independently of the process working directory. */
@@ -134,6 +240,8 @@ export function loadConfiguration(
   const simulationJson = asObject(root.simulation, "simulation");
   const certsJson = asObject(root.certs, "certs");
   const factoryJson = asObject(certsJson.factory, "certs.factory");
+  const awsJson = optionalObject(certsJson.aws, "certs.aws");
+  const telemetryJson = optionalObject(root.telemetry, "telemetry");
 
   const machine: MachineConfiguration = {
     ambientTemperatureC: positiveNumber(
@@ -217,6 +325,23 @@ export function loadConfiguration(
   }
 
   const base = dirname(filePath);
+  const mode = telemetryMode(telemetryJson);
+  const topic = telemetryTopic(telemetryJson);
+  const telemetry: TelemetryConfiguration =
+    mode === "aws"
+      ? {
+          mode,
+          topic,
+          endpoint: awsEndpoint(
+            optionalNonEmptyString(
+              telemetryJson,
+              "endpoint",
+              "telemetry.endpoint",
+            ),
+          ),
+        }
+      : { mode, topic, endpoint: undefined };
+
   return Object.freeze({
     filePath,
     deviceId: nonEmptyString(root, "deviceId", "deviceId"),
@@ -225,6 +350,7 @@ export function loadConfiguration(
       "telemetryIntervalMs",
       "telemetryIntervalMs",
     ),
+    telemetry: Object.freeze(telemetry),
     machine: Object.freeze({
       ...machine,
       recipe: Object.freeze({ ...machine.recipe }),
@@ -254,6 +380,21 @@ export function loadConfiguration(
           base,
           nonEmptyString(factoryJson, "ca", "certs.factory.ca"),
         ),
+      }),
+      aws: Object.freeze({
+        certificate: certificatePath(
+          awsJson,
+          "certificate",
+          "certs.aws.certificate",
+          base,
+        ),
+        privateKey: certificatePath(
+          awsJson,
+          "privateKey",
+          "certs.aws.privateKey",
+          base,
+        ),
+        ca: certificatePath(awsJson, "ca", "certs.aws.ca", base),
       }),
     }),
   });

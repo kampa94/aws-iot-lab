@@ -14,8 +14,9 @@ La versione base è funzionante e include:
 - CLI non interattiva con Commander;
 - REPL interattivo con simulazione temporale e telemetria periodica;
 - configurazione JSON validata;
+- telemetria opzionale su AWS IoT Core via MQTT QoS 0;
 - certificato statico di fabbrica con controlli crittografici reali sul dispositivo e sulla CA;
-- test di dominio, applicazione, CLI, configurazione, certificati, composizione e scheduler.
+- test di dominio, applicazione, CLI, configurazione, certificati, composizione, scheduler e adattatore IoT con connessione simulata.
 
 > ⚠️ **Avvertenza importante sulla sicurezza**
 >
@@ -23,14 +24,14 @@ La versione base è funzionante e include:
 >
 > La chiave privata del certificato di fabbrica è **condivisa, statica e pubblica nel repository**: chiunque ne disponga può impersonare il dispositivo. Trattala come materiale pubblico di test, mai come segreto.
 >
-> Il progetto non stabilisce connessioni TLS o AWS. La verifica crittografica locale non trasforma queste fixture in credenziali attendibili.
+> Il progetto non stabilisce connessioni TLS con le fixture di fabbrica. Solo la modalità `aws` della telemetria apre una connessione MQTT TLS verso AWS IoT Core, usando i certificati reali forniti in `certs/aws/`.
 
 ## Requisiti
 
 - Node.js **>= 22.12.0**, requisito anche di Commander 15.1;
 - npm, incluso con Node.js.
 
-L'unica dipendenza runtime è **Commander.js**. Non esistono dipendenze AWS, framework di dependency injection o database. Il vincolo è dichiarato in `package.json` nel campo `engines.node`.
+Le dipendenze runtime sono **Commander.js** e, per la sola modalità `aws` della telemetria, **aws-iot-device-sdk-v2**. Non esistono framework di dependency injection o database. Il vincolo è dichiarato in `package.json` nel campo `engines.node`.
 
 ## Installazione
 
@@ -166,13 +167,50 @@ Valori forniti:
 | `espressoRecipe.coffeeG` | `8` | Caffè consumato all'avvio dell'erogazione |
 | `espressoRecipe.durationMs` | `3000` | Durata simulata dell'erogazione |
 | `simulation.tickMs` | `1000` | Passo del timer interattivo |
+| `telemetry.mode` | `console` | Destinazione della telemetria: `console` o `aws` |
+| `telemetry.topic` | `devices/{deviceId}/telemetry` | Topic MQTT; `{deviceId}` viene interpolato a ogni pubblicazione |
+| `telemetry.endpoint` | `null` | Endpoint IoT Core; se assente si usa la variabile `AWS_IOT_ENDPOINT` |
 | `certs.factory.certificate` | `certs/factory/device.crt` | Certificato dispositivo |
 | `certs.factory.privateKey` | `certs/factory/device.key` | Chiave privata demo |
 | `certs.factory.ca` | `certs/factory/ca.crt` | CA demo firmataria |
+| `certs.aws.certificate` | `certs/aws/device.crt` | Certificato dispositivo AWS |
+| `certs.aws.privateKey` | `certs/aws/device.key` | Chiave privata AWS, non versionata |
+| `certs.aws.ca` | `certs/aws/AmazonRootCA1.pem` | Root CA Amazon |
 
-Tutti i numeri devono essere finiti e positivi. `simulation.tickMs` e `telemetryIntervalMs` devono inoltre essere interi compresi tra 1 e 2147483647, limite applicato sia durante il caricamento sia all'avvio diretto del REPL. Le quantità iniziali non possono superare le rispettive capienze; la ricetta non può richiedere più risorse della capienza e il target deve essere maggiore della temperatura ambiente. `deviceId` e percorsi devono essere stringhe non vuote. Gli errori indicano campo e valore non validi.
+Tutti i numeri devono essere finiti e positivi. `simulation.tickMs` e `telemetryIntervalMs` devono inoltre essere interi compresi tra 1 e 2147483647, limite applicato sia durante il caricamento sia all'avvio diretto del REPL. Le quantità iniziali non possono superare le rispettive capienze; la ricetta non può richiedere più risorse della capienza e il target deve essere maggiore della temperatura ambiente. `deviceId` e percorsi devono essere stringhe non vuote. `telemetry.mode` accetta solo `console` o `aws`; con `aws` l'endpoint è obbligatorio, dal file o da `AWS_IOT_ENDPOINT`, e il topic può usare solo il segnaposto `{deviceId}`. Gli errori indicano campo e valore non validi. Se `telemetry` o `certs.aws` sono assenti valgono i valori predefiniti, quindi la modalità `console` resta invariata.
 
 `CoffeeMachine` copia e congela la configurazione, inclusa la ricetta, e la espone in sola lettura tramite `machine.configuration`. `CoffeeService` legge esclusivamente questa stessa configurazione: non riceve un secondo oggetto che potrebbe disallinearsi dalla macchina.
+
+## Connessione AWS IoT Core
+
+La telemetria può essere pubblicata su AWS IoT Core oltre che sulla console. La modalità predefinita resta `console`: con `"mode": "console"` nulla cambia rispetto alle versioni precedenti.
+
+I certificati AWS non vanno committati: `certs/aws/` è in `.gitignore`. Esportali dagli output Terraform e scarica la Root CA Amazon:
+
+```bash
+mkdir -p certs/aws
+terraform output -raw certificate_pem > certs/aws/device.crt
+terraform output -raw private_key > certs/aws/device.key
+curl -sS https://www.amazontrust.com/repository/AmazonRootCA1.pem > certs/aws/AmazonRootCA1.pem
+export AWS_IOT_ENDPOINT="$(terraform output -raw iot_endpoint)"
+```
+
+Poi imposta `"mode": "aws"` in `config.json`. Se il file contiene anche `"endpoint"`, quel valore ha precedenza sulla variabile d'ambiente. Il comando è lo stesso delle altre modalità:
+
+```bash
+npm start -- status
+```
+
+L'adattatore `AwsIotTelemetryPublisher` usa il builder mTLS dell'SDK con `device.crt`, `device.key` e `AmazonRootCA1.pem`, porta 8883 e `clientId` uguale a `deviceId`, così la policy IoT può legare `iot:Connect` al nome della thing. Il dominio e il composition root restano indipendenti dall'SDK.
+
+La pubblicazione è **fire-and-forget con QoS 0** (`mqtt.QoS.AtMostOnce`): nessun buffer, nessun retry, nessuna coda e nessuna attesa del chiamante. Di conseguenza:
+
+- la telemetria emessa prima che la connessione sia pronta viene scartata con un avviso breve su stderr;
+- un errore di publish produce un avviso breve su stderr e il messaggio va perso;
+- se la connessione cade, i messaggi vengono scartati finché l'SDK non riconnette; dopo la riconnessione la pubblicazione riprende;
+- l'avvio non attende la rete. Al termine del comando one-shot o del REPL la connessione viene chiusa, attendendo solo gli invii già in corso.
+
+Con un singolo comando one-shot la connessione può non essere ancora pronta: la telemetria viene scartata con un avviso. Per una pubblicazione continua usare il REPL, che mantiene la connessione per tutta la sessione.
 
 ## Regole del dominio
 
@@ -222,6 +260,7 @@ src/
 │   ├── errors.ts                  # Errori tipizzati
 │   └── coffee-machine.ts          # Aggregato puro, deterministico e configurazione unica
 ├── telemetry/
+│   ├── aws-iot-publisher.ts       # Adattatore MQTT QoS 0 verso IoT Core
 │   ├── console-publisher.ts       # Adattatore JSON Lines
 │   └── telemetry.ts               # DTO e porta di pubblicazione
 ├── composition.ts                 # Composition root
@@ -233,7 +272,8 @@ Il dominio non importa CLI, filesystem, console, timer o AWS. `CliHandler`, `Bre
 
 ## Limiti intenzionali
 
-- Nessuna integrazione AWS e nessuna connessione TLS reale.
+- La telemetria cloud è solo MQTT QoS 0: nessun Device Shadow, comando remoto, provisioning o persistenza.
+- Le fixture di fabbrica non vengono mai usate per connessioni TLS reali.
 - Nessuna persistenza tra processi.
 - Solo espresso; nessuna bevanda con latte o ricette multiple.
 - Nessun modello di pressione, macinatura, manutenzione, guasti hardware o raffreddamento graduale.

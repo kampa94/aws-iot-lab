@@ -69,24 +69,32 @@ export async function startCli(
       },
     );
     if (args.length === 0) {
-      await startInteractive({
-        createProgram: application.createProgram,
-        service: application.service,
-        tickMs: application.configuration.simulation.tickMs,
-        telemetryIntervalMs: application.configuration.telemetryIntervalMs,
-        ...(options.input === undefined ? {} : { input: options.input }),
-        ...(options.output === undefined ? {} : { output: options.output }),
-        writeOut,
-        writeErr,
-      });
+      try {
+        await startInteractive({
+          createProgram: application.createProgram,
+          service: application.service,
+          tickMs: application.configuration.simulation.tickMs,
+          telemetryIntervalMs: application.configuration.telemetryIntervalMs,
+          ...(options.input === undefined ? {} : { input: options.input }),
+          ...(options.output === undefined ? {} : { output: options.output }),
+          writeOut,
+          writeErr,
+        });
+      } finally {
+        await application.close();
+      }
       return 0;
     }
 
-    return await runProgram(
-      application.createProgram(),
-      args,
-      writeErr,
-    );
+    try {
+      return await runProgram(
+        application.createProgram(),
+        args,
+        writeErr,
+      );
+    } finally {
+      await application.close();
+    }
   } catch (error) {
     if (error instanceof Error) {
       writeErr(`nesxpressed: ${error.message}\n`);

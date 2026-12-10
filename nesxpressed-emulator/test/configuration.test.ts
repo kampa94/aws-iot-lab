@@ -4,7 +4,9 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import {
+  AWS_IOT_ENDPOINT_VARIABLE,
   ConfigurationError,
+  DEFAULT_TELEMETRY_TOPIC,
   loadConfiguration,
   MAX_TIMER_INTERVAL_MS,
 } from "../src/config/configuration";
@@ -55,6 +57,33 @@ function withConfiguration(
   verify: (path: string) => void,
 ): void {
   withFile(JSON.stringify(configuration), verify);
+}
+
+function withEnvironment(value: string | undefined, verify: () => void): void {
+  const previous = process.env[AWS_IOT_ENDPOINT_VARIABLE];
+  try {
+    if (value === undefined) {
+      delete process.env[AWS_IOT_ENDPOINT_VARIABLE];
+    } else {
+      process.env[AWS_IOT_ENDPOINT_VARIABLE] = value;
+    }
+    verify();
+  } finally {
+    if (previous === undefined) {
+      delete process.env[AWS_IOT_ENDPOINT_VARIABLE];
+    } else {
+      process.env[AWS_IOT_ENDPOINT_VARIABLE] = previous;
+    }
+  }
+}
+
+function withAwsTelemetry(
+  telemetry: Record<string, unknown>,
+  verify: (path: string) => void,
+): void {
+  const configuration = validConfiguration();
+  Reflect.set(configuration, "telemetry", telemetry);
+  withConfiguration(configuration, verify);
 }
 
 test("loads project configuration and validates real values", () => {
@@ -218,6 +247,108 @@ test("rejects empty deviceId and certificate paths", () => {
     assert.throws(
       () => loadConfiguration(path),
       /certs\.factory\.certificate.*non-empty string/,
+    );
+  });
+});
+
+test("defaults telemetry to console and resolves default AWS paths", () => {
+  withConfiguration(validConfiguration(), (path) => {
+    const configuration = loadConfiguration(path);
+    const base = resolve(path, "..");
+
+    assert.equal(configuration.telemetry.mode, "console");
+    assert.equal(configuration.telemetry.topic, DEFAULT_TELEMETRY_TOPIC);
+    assert.equal(configuration.telemetry.endpoint, undefined);
+    assert.equal(
+      configuration.certs.aws.certificate,
+      join(base, "certs/aws/device.crt"),
+    );
+    assert.equal(
+      configuration.certs.aws.privateKey,
+      join(base, "certs/aws/device.key"),
+    );
+    assert.equal(
+      configuration.certs.aws.ca,
+      join(base, "certs/aws/AmazonRootCA1.pem"),
+    );
+  });
+});
+
+test("loads the project telemetry section in console mode", () => {
+  const configuration = loadConfiguration(projectFile("config.json"));
+
+  assert.equal(configuration.telemetry.mode, "console");
+  assert.equal(configuration.telemetry.topic, DEFAULT_TELEMETRY_TOPIC);
+  assert.equal(configuration.telemetry.endpoint, undefined);
+});
+
+test("rejects an unknown telemetry mode", () => {
+  withAwsTelemetry({ mode: "kinesis" }, (path) => {
+    assert.throws(
+      () => loadConfiguration(path),
+      /telemetry\.mode.*"console" or "aws"/,
+    );
+  });
+});
+
+test("rejects a topic template with unknown placeholders", () => {
+  withAwsTelemetry({ mode: "console", topic: "devices/{thing}/t" }, (path) => {
+    assert.throws(
+      () => loadConfiguration(path),
+      /telemetry\.topic.*"\{deviceId\}" placeholder/,
+    );
+  });
+});
+
+test("aws mode requires an endpoint from config or environment", () => {
+  withAwsTelemetry({ mode: "aws", topic: "devices/{deviceId}/t" }, (path) => {
+    withEnvironment(undefined, () => {
+      assert.throws(
+        () => loadConfiguration(path),
+        new RegExp(
+          `telemetry\\.endpoint.*required.*${AWS_IOT_ENDPOINT_VARIABLE}`,
+        ),
+      );
+    });
+  });
+});
+
+test("aws mode falls back to AWS_IOT_ENDPOINT", () => {
+  withAwsTelemetry({ mode: "aws" }, (path) => {
+    withEnvironment("  example.iot.eu-west-1.amazonaws.com  ", () => {
+      const configuration = loadConfiguration(path);
+      assert.equal(
+        configuration.telemetry.mode === "aws"
+          ? configuration.telemetry.endpoint
+          : undefined,
+        "example.iot.eu-west-1.amazonaws.com",
+      );
+    });
+  });
+});
+
+test("configured endpoint wins over AWS_IOT_ENDPOINT", () => {
+  withAwsTelemetry(
+    { mode: "aws", endpoint: "configured.iot.eu-west-1.amazonaws.com" },
+    (path) => {
+      withEnvironment("environment.iot.eu-west-1.amazonaws.com", () => {
+        const configuration = loadConfiguration(path);
+        assert.equal(
+          configuration.telemetry.mode === "aws"
+            ? configuration.telemetry.endpoint
+            : undefined,
+          "configured.iot.eu-west-1.amazonaws.com",
+        );
+      });
+    },
+  );
+});
+
+test("rejects an empty telemetry endpoint string", () => {
+  withAwsTelemetry({ mode: "aws", endpoint: "   " }, (path) => {
+    assert.throws(
+      () => loadConfiguration(path),
+      /telemetry\.endpoint.*non-empty string/,
     );
   });
 });

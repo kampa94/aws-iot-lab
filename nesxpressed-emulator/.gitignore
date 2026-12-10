@@ -4,3 +4,6 @@ dist/
 
 # Note: certs/factory must NOT be ignored.
 # It contains the shared static PEM fixtures for the factory certificate.
+
+# AWS IoT certificates are real secrets and must never be committed.
+certs/aws/
