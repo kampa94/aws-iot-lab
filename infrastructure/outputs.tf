@@ -3,15 +3,15 @@ output "iot_endpoint" {
   value       = data.aws_iot_endpoint.data.endpoint_address
 }
 
-output "certificate_pem" {
-  description = "Device certificate PEM. Export: terraform output -raw certificate_pem > ../nesxpressed-emulator/certs/aws/device.crt"
-  value       = aws_iot_certificate.device.certificate_pem
+output "claim_certificate_pem" {
+  description = "Claim certificate PEM for fleet provisioning. Export: terraform output -raw claim_certificate_pem > ../nesxpressed-emulator/certs/aws/claim.crt"
+  value       = aws_iot_certificate.claim.certificate_pem
   sensitive   = true
 }
 
-output "private_key" {
-  description = "Device private key PEM. Export: terraform output -raw private_key > ../nesxpressed-emulator/certs/aws/device.key"
-  value       = aws_iot_certificate.device.private_key
+output "claim_private_key" {
+  description = "Claim private key PEM for fleet provisioning. Export: terraform output -raw claim_private_key > ../nesxpressed-emulator/certs/aws/claim.key"
+  value       = aws_iot_certificate.claim.private_key
   sensitive   = true
 }
 

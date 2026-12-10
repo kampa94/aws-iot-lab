@@ -1,18 +1,9 @@
-resource "aws_iot_thing" "device" {
-  name = var.thing_name
-}
-
-resource "aws_iot_certificate" "device" {
+resource "aws_iot_certificate" "claim" {
   active = true
 }
 
-resource "aws_iot_thing_principal_attachment" "device" {
-  thing     = aws_iot_thing.device.name
-  principal = aws_iot_certificate.device.arn
-}
-
-resource "aws_iot_policy" "device" {
-  name = "${var.project}-device-policy"
+resource "aws_iot_policy" "claim" {
+  name = "${var.project}-claim-policy"
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -20,20 +11,104 @@ resource "aws_iot_policy" "device" {
       {
         Effect   = "Allow"
         Action   = "iot:Connect"
-        Resource = "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:client/$${iot:Connection.Thing.ThingName}"
+        Resource = "*"
       },
       {
-        Effect   = "Allow"
-        Action   = "iot:Publish"
-        Resource = "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topic/devices/$${iot:Connection.Thing.ThingName}/telemetry"
+        Effect = "Allow"
+        Action = ["iot:Publish", "iot:Receive"]
+        Resource = [
+          "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topic/$aws/certificates/create/json",
+          "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topic/$aws/certificates/create/json/*",
+          "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topic/$aws/provisioning-templates/${var.project}-fleet-provisioning/provision/json",
+          "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topic/$aws/provisioning-templates/${var.project}-fleet-provisioning/provision/json/*",
+        ]
+      },
+      {
+        Effect = "Allow"
+        Action = "iot:Subscribe"
+        Resource = [
+          "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topicfilter/$aws/certificates/create/json",
+          "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topicfilter/$aws/certificates/create/json/*",
+          "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topicfilter/$aws/provisioning-templates/${var.project}-fleet-provisioning/provision/json",
+          "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topicfilter/$aws/provisioning-templates/${var.project}-fleet-provisioning/provision/json/*",
+        ]
       },
     ]
   })
 }
 
-resource "aws_iot_policy_attachment" "device" {
-  policy = aws_iot_policy.device.name
-  target = aws_iot_certificate.device.arn
+resource "aws_iot_policy_attachment" "claim" {
+  policy = aws_iot_policy.claim.name
+  target = aws_iot_certificate.claim.arn
+}
+
+resource "aws_iam_role" "iot_provisioning" {
+  name = "${var.project}-iot-provisioning"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { Service = "iot.amazonaws.com" }
+        Action    = "sts:AssumeRole"
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "iot_provisioning" {
+  role       = aws_iam_role.iot_provisioning.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSIoTThingsRegistration"
+}
+
+resource "aws_iot_provisioning_template" "fleet" {
+  name                  = "${var.project}-fleet-provisioning"
+  description           = "Fleet provisioning by claim for nExpressed coffee machines"
+  type                  = "FLEET_PROVISIONING"
+  enabled               = true
+  provisioning_role_arn = aws_iam_role.iot_provisioning.arn
+
+  template_body = jsonencode({
+    Parameters = {
+      ThingName = { Type = "String" }
+    }
+    Resources = {
+      certificate = {
+        Type = "AWS::IoT::Certificate"
+        Properties = {
+          CertificateId = { Ref = "AWS::IoT::Certificate::Id" }
+          Status        = "Active"
+        }
+      }
+      thing = {
+        Type = "AWS::IoT::Thing"
+        Properties = {
+          ThingName = { Ref = "ThingName" }
+        }
+      }
+      policy = {
+        Type = "AWS::IoT::Policy"
+        Properties = {
+          PolicyDocument = {
+            Version = "2012-10-17"
+            Statement = [
+              {
+                Effect   = "Allow"
+                Action   = "iot:Connect"
+                Resource = "*"
+              },
+              {
+                Effect   = "Allow"
+                Action   = "iot:Publish"
+                Resource = "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topic/devices/$${iot:Connection.Thing.ThingName}/telemetry"
+              },
+            ]
+          }
+        }
+      }
+    }
+  })
 }
 
 resource "aws_iot_topic_rule" "telemetry_to_dynamodb" {
