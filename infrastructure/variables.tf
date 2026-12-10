@@ -15,3 +15,15 @@ variable "thing_name" {
   type        = string
   default     = "nesxpressed-device-0001"
 }
+
+variable "timestream_memory_retention_hours" {
+  description = "Timestream memory store retention in hours"
+  type        = number
+  default     = 2
+}
+
+variable "timestream_magnetic_retention_days" {
+  description = "Timestream magnetic store retention in days"
+  type        = number
+  default     = 30
+}

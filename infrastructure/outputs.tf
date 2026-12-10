@@ -14,3 +14,13 @@ output "private_key" {
   value       = aws_iot_certificate.device.private_key
   sensitive   = true
 }
+
+output "timestream_database_name" {
+  description = "Timestream database for device telemetry"
+  value       = aws_timestreamwrite_database.telemetry.database_name
+}
+
+output "timestream_table_name" {
+  description = "Timestream table for device telemetry"
+  value       = aws_timestreamwrite_table.telemetry.table_name
+}
