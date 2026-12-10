@@ -17,10 +17,16 @@ Ogni macchina possiede lo stesso certificato, ma può essere sostituito.
 - Autodistruzione (requisito non indispensabile)
 
 ## Passi per implementazione
-### Sprint 1 
-- creazione di una macchina nExpressed mock
-- connessione al cloud e invio telemetrie a perdere
-- salvataggio telemetrie in database 
-- consultazione telemetrie salvate
+### Sprint 1
 
+1. creazione di una macchina nExpressed mock
+2. connessione al cloud e invio telemetrie a perdere
+3. salvataggio telemetrie in database
+4. consultazione telemetrie salvate
 
+#### Come implementare
+1. creato con ai. richiesto di farlo in funzione di crescere. imposto di usase TS e commander
+2. semplice smoke test utilizzando il certificato "di fabbrica"
+3. scelto di utilizzare Timestream per storage.  valutato anche dynamo e s3: nessuno dei due soddisfa insieme il monitoraggio in realtime e le query temporali con aggregazioni, che Timestream offre nativamente.  
+scelto di usare dimension definite per salvare in db * come dimension. ma ho deciso di rimuovere  il device id dalla telemetria. l id verra preso dal topic.
+4. 
