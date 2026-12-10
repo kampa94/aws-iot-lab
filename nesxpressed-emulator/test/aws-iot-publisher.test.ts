@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import type { MqttConnectionPort } from "../src/telemetry/aws-iot-publisher";
@@ -7,6 +9,18 @@ import {
   resolveTopic,
 } from "../src/telemetry/aws-iot-publisher";
 import type { Telemetry } from "../src/telemetry/telemetry";
+
+/**
+ * The publisher refuses to connect without a device certificate, so every
+ * test that expects a connection uses these real, throwaway PEM files.
+ */
+const certificateDirectory = mkdtempSync(
+  join("/tmp/opencode", "nesxpressed-publisher-"),
+);
+const certificatePath = join(certificateDirectory, "cert.pem");
+const privateKeyPath = join(certificateDirectory, "private.key.pem");
+writeFileSync(certificatePath, "-----BEGIN CERTIFICATE-----\n", "utf8");
+writeFileSync(privateKeyPath, "-----BEGIN PRIVATE KEY-----\n", "utf8");
 
 class FakeConnection implements MqttConnectionPort {
   public readonly published: Array<{ topic: string; payload: string }> = [];
@@ -84,8 +98,8 @@ function createPublisher(
     {
       endpoint: "example.iot.eu-west-1.amazonaws.com",
       clientId: "dev-1",
-      certificatePath: "/tmp/opencode/device.crt",
-      privateKeyPath: "/tmp/opencode/device.key",
+      certificatePath,
+      privateKeyPath,
       caPath: "/tmp/opencode/AmazonRootCA1.pem",
       topicTemplate: "devices/{deviceId}/telemetry",
       writeErr,
@@ -110,6 +124,39 @@ test("resolveTopic expands every deviceId placeholder", () => {
     "dev-1/dev-1",
   );
   assert.equal(resolveTopic("static/topic", "dev-1"), "static/topic");
+});
+
+test("never connects and prints the provisioning hint when the certificate is missing", async () => {
+  let stderr = "";
+  let factories = 0;
+  const publisher = new AwsIotTelemetryPublisher(
+    {
+      endpoint: "example.iot.eu-west-1.amazonaws.com",
+      clientId: "dev-1",
+      certificatePath: join(certificateDirectory, "missing-cert.pem"),
+      privateKeyPath: join(certificateDirectory, "missing-key.pem"),
+      caPath: "/tmp/opencode/AmazonRootCA1.pem",
+      topicTemplate: "devices/{deviceId}/telemetry",
+      writeErr: (text) => {
+        stderr += text;
+      },
+    },
+    () => {
+      factories += 1;
+      return new FakeConnection();
+    },
+  );
+  await settle();
+
+  assert.equal(factories, 0);
+  assert.match(stderr, /Device certificate for "dev-1" not found/);
+  assert.match(stderr, /npm start -- provision --device-id dev-1/);
+
+  publisher.publish(telemetry());
+  await settle();
+
+  assert.match(stderr, /not connected to AWS IoT Core/);
+  await publisher.close();
 });
 
 test("drops telemetry before the background connection is ready", async () => {

@@ -251,7 +251,7 @@ test("rejects empty deviceId and certificate paths", () => {
   });
 });
 
-test("defaults telemetry to console and resolves default AWS paths", () => {
+test("defaults telemetry to console and resolves default provisioning paths", () => {
   withConfiguration(validConfiguration(), (path) => {
     const configuration = loadConfiguration(path);
     const base = resolve(path, "..");
@@ -260,16 +260,24 @@ test("defaults telemetry to console and resolves default AWS paths", () => {
     assert.equal(configuration.telemetry.topic, DEFAULT_TELEMETRY_TOPIC);
     assert.equal(configuration.telemetry.endpoint, undefined);
     assert.equal(
-      configuration.certs.aws.certificate,
-      join(base, "certs/aws/device.crt"),
+      configuration.provisioning.provisioningTemplate,
+      "nexpressed-fleet-provisioning",
     );
     assert.equal(
-      configuration.certs.aws.privateKey,
-      join(base, "certs/aws/device.key"),
+      configuration.provisioning.claimCertPath,
+      join(base, "certs/claim/cert.pem"),
     );
     assert.equal(
-      configuration.certs.aws.ca,
+      configuration.provisioning.claimKeyPath,
+      join(base, "certs/claim/key.pem"),
+    );
+    assert.equal(
+      configuration.provisioning.rootCAPath,
       join(base, "certs/aws/AmazonRootCA1.pem"),
+    );
+    assert.equal(
+      configuration.provisioning.deviceCertsDir,
+      join(base, "certs/device"),
     );
   });
 });
@@ -280,6 +288,44 @@ test("loads the project telemetry section in console mode", () => {
   assert.equal(configuration.telemetry.mode, "console");
   assert.equal(configuration.telemetry.topic, DEFAULT_TELEMETRY_TOPIC);
   assert.equal(configuration.telemetry.endpoint, undefined);
+});
+
+test("loads provisioning overrides relative to the config file", () => {
+  const configuration = validConfiguration();
+  Reflect.set(configuration, "provisioning", {
+    provisioningTemplate: "custom-template",
+    claimCertPath: "claim/cert.pem",
+    claimKeyPath: "claim/key.pem",
+    rootCAPath: "claim/AmazonRootCA1.pem",
+    deviceCertsDir: "devices",
+  });
+  withConfiguration(configuration, (path) => {
+    const loaded = loadConfiguration(path);
+    const base = resolve(path, "..");
+
+    assert.equal(loaded.provisioning.provisioningTemplate, "custom-template");
+    assert.equal(
+      loaded.provisioning.claimCertPath,
+      join(base, "claim/cert.pem"),
+    );
+    assert.equal(loaded.provisioning.claimKeyPath, join(base, "claim/key.pem"));
+    assert.equal(
+      loaded.provisioning.rootCAPath,
+      join(base, "claim/AmazonRootCA1.pem"),
+    );
+    assert.equal(loaded.provisioning.deviceCertsDir, join(base, "devices"));
+  });
+});
+
+test("rejects an empty provisioning path", () => {
+  const configuration = validConfiguration();
+  Reflect.set(configuration, "provisioning", { claimCertPath: "   " });
+  withConfiguration(configuration, (path) => {
+    assert.throws(
+      () => loadConfiguration(path),
+      /provisioning\.claimCertPath.*non-empty string/,
+    );
+  });
 });
 
 test("rejects an unknown telemetry mode", () => {

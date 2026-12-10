@@ -15,6 +15,7 @@ La versione base è funzionante e include:
 - REPL interattivo con simulazione temporale e telemetria periodica;
 - configurazione JSON validata;
 - telemetria opzionale su AWS IoT Core via MQTT QoS 0;
+- fleet provisioning by claim con certificato unico per dispositivo salvato in `certs/device/<deviceId>/`;
 - certificato statico di fabbrica con controlli crittografici reali sul dispositivo e sulla CA;
 - test di dominio, applicazione, CLI, configurazione, certificati, composizione, scheduler e adattatore IoT con connessione simulata.
 
@@ -24,7 +25,7 @@ La versione base è funzionante e include:
 >
 > La chiave privata del certificato di fabbrica è **condivisa, statica e pubblica nel repository**: chiunque ne disponga può impersonare il dispositivo. Trattala come materiale pubblico di test, mai come segreto.
 >
-> Il progetto non stabilisce connessioni TLS con le fixture di fabbrica. Solo la modalità `aws` della telemetria apre una connessione MQTT TLS verso AWS IoT Core, usando i certificati reali forniti in `certs/aws/`.
+> Il progetto non stabilisce connessioni TLS con le fixture di fabbrica. Solo la modalità `aws` della telemetria e il comando `provision` aprono connessioni MQTT TLS verso AWS IoT Core. Il provisioning autentica la prima connessione con il claim certificate in `certs/claim/` e la telemetria usa il certificato unico del dispositivo salvato in `certs/device/<deviceId>/`. Claim, chiavi e certificati per dispositivo sono segreti reali e non vanno mai committati.
 
 ## Requisiti
 
@@ -65,9 +66,10 @@ npm start -- power-off
 npm start -- brew --beverage espresso
 npm start -- refill-water --amount 250
 npm start -- refill-coffee --amount 20
+npm start -- provision --device-id nesxpressed-device-0001
 ```
 
-Le opzioni brevi restano `-b` per `--beverage` e `-q` per `--amount`.
+Le opzioni brevi restano `-b` per `--beverage`, `-q` per `--amount` e `-d` per `--device-id`.
 
 Ogni comando pubblica su stdout una riga JSON con `timestamp`, `event`, `state`, `waterMl`, `coffeeG`, `temperatureC` ed `espressosBrewed`. In modalità `aws` l'identità del device viaggia nel topic MQTT e nel clientId, non nel payload. Gli errori attesi vanno su stderr senza stack trace. Help e versione terminano con codice 0; errori di parsing e dominio terminano con codice 1.
 
@@ -167,41 +169,91 @@ Valori forniti:
 | `espressoRecipe.coffeeG` | `8` | Caffè consumato all'avvio dell'erogazione |
 | `espressoRecipe.durationMs` | `3000` | Durata simulata dell'erogazione |
 | `simulation.tickMs` | `1000` | Passo del timer interattivo |
-| `telemetry.mode` | `console` | Destinazione della telemetria: `console` o `aws` |
+| `telemetry.mode` | `console` | Destinazione della telemetria: `console` (default) o `aws` |
 | `telemetry.topic` | `devices/{deviceId}/telemetry` | Topic MQTT; `{deviceId}` viene interpolato a ogni pubblicazione |
-| `telemetry.endpoint` | `null` | Endpoint IoT Core; se assente si usa la variabile `AWS_IOT_ENDPOINT` |
+| `telemetry.endpoint` | `null` | Endpoint IoT Core, obbligatorio solo con `telemetry.mode` uguale a `aws`; se assente si usa la variabile `AWS_IOT_ENDPOINT` |
 | `certs.factory.certificate` | `certs/factory/device.crt` | Certificato dispositivo |
 | `certs.factory.privateKey` | `certs/factory/device.key` | Chiave privata demo |
 | `certs.factory.ca` | `certs/factory/ca.crt` | CA demo firmataria |
-| `certs.aws.certificate` | `certs/aws/device.crt` | Certificato dispositivo AWS |
-| `certs.aws.privateKey` | `certs/aws/device.key` | Chiave privata AWS, non versionata |
-| `certs.aws.ca` | `certs/aws/AmazonRootCA1.pem` | Root CA Amazon |
+| `provisioning.provisioningTemplate` | `nexpressed-fleet-provisioning` | Template Fleet Provisioning |
+| `provisioning.claimCertPath` | `certs/claim/cert.pem` | Certificato claim per la prima connessione |
+| `provisioning.claimKeyPath` | `certs/claim/key.pem` | Chiave privata claim, non versionata |
+| `provisioning.rootCAPath` | `certs/aws/AmazonRootCA1.pem` | Root CA Amazon per TLS |
+| `provisioning.deviceCertsDir` | `certs/device` | Directory con una cartella per dispositivo |
 
-Tutti i numeri devono essere finiti e positivi. `simulation.tickMs` e `telemetryIntervalMs` devono inoltre essere interi compresi tra 1 e 2147483647, limite applicato sia durante il caricamento sia all'avvio diretto del REPL. Le quantità iniziali non possono superare le rispettive capienze; la ricetta non può richiedere più risorse della capienza e il target deve essere maggiore della temperatura ambiente. `deviceId` e percorsi devono essere stringhe non vuote. `telemetry.mode` accetta solo `console` o `aws`; con `aws` l'endpoint è obbligatorio, dal file o da `AWS_IOT_ENDPOINT`, e il topic può usare solo il segnaposto `{deviceId}`. Gli errori indicano campo e valore non validi. Se `telemetry` o `certs.aws` sono assenti valgono i valori predefiniti, quindi la modalità `console` resta invariata.
+Tutti i numeri devono essere finiti e positivi. `simulation.tickMs` e `telemetryIntervalMs` devono inoltre essere interi compresi tra 1 e 2147483647, limite applicato sia durante il caricamento sia all'avvio diretto del REPL. Le quantità iniziali non possono superare le rispettive capienze; la ricetta non può richiedere più risorse della capienza e il target deve essere maggiore della temperatura ambiente. `deviceId` e percorsi devono essere stringhe non vuote. `telemetry.mode` accetta solo `console` o `aws`; con `aws` l'endpoint è obbligatorio, dal file o da `AWS_IOT_ENDPOINT`, e il topic può usare solo il segnaposto `{deviceId}`. Gli errori indicano campo e valore non validi. Se `telemetry` o `provisioning` sono assenti valgono i valori predefiniti, quindi la modalità `console` resta invariata. I cinque campi di `provisioning` sono tutti opzionali e accettano gli stessi default della tabella.
 
 `CoffeeMachine` copia e congela la configurazione, inclusa la ricetta, e la espone in sola lettura tramite `machine.configuration`. `CoffeeService` legge esclusivamente questa stessa configurazione: non riceve un secondo oggetto che potrebbe disallinearsi dalla macchina.
+
+## Fleet provisioning
+
+Il provisioning segue il flusso **Fleet Provisioning by Claim** di AWS IoT: la macchina non nasce con un certificato proprio, ma con un claim certificate condiviso, autorizzato dalla sola claim policy a chiedere un certificato unico.
+
+### Prerequisiti
+
+1. Applica la Terraform in `infrastructure/`: crea claim certificate, claim policy e template `nexpressed-fleet-provisioning` (tipo `FLEET_PROVISIONING`, parametro `ThingName`, policy inline che consente la pubblicazione su `devices/${iot:Connection.ThingName}/telemetry`).
+2. Copia il claim certificate dagli output Terraform nei percorsi di `config.json`:
+
+   ```bash
+   mkdir -p certs/claim
+   terraform -chdir=../infrastructure output -raw claim_certificate_pem > certs/claim/cert.pem
+   terraform -chdir=../infrastructure output -raw claim_private_key > certs/claim/key.pem
+   ```
+
+3. Scarica la Root CA Amazon nel percorso configurato (`provisioning.rootCAPath`):
+
+   ```bash
+   mkdir -p certs/aws
+   curl -sS https://www.amazontrust.com/repository/AmazonRootCA1.pem > certs/aws/AmazonRootCA1.pem
+   ```
+
+4. Endpoint: imposta `telemetry.endpoint` in `config.json` oppure esporta la variabile d'ambiente:
+
+   ```bash
+   export AWS_IOT_ENDPOINT="$(terraform -chdir=../infrastructure output -raw iot_endpoint)"
+   ```
+
+`certs/claim/` e `certs/device/` sono in `.gitignore`: claim e certificati per dispositivo sono segreti reali e non vanno mai committati.
+
+### Comando e flusso
+
+```bash
+npm start -- provision --device-id nesxpressed-device-0001
+```
+
+Il comando apre una connessione MQTT TLS con il claim certificate e un clientId casuale `claim-<uuid>`: il claim non è attaccato a nessuna thing, quindi non può usare il deviceId come clientId. Tramite il servizio `iotidentity` dell'SDK esegue due fasi:
+
+1. **CreateKeysAndCertificate**: subscribe ai topic `$aws/certificates/create/json/accepted` e `/rejected`, poi publish della richiesta. AWS risponde con certificato PEM, chiave privata e certificate ownership token.
+2. **RegisterThing**: subscribe ai topic `$aws/provisioning-templates/<template>/provision/json/accepted` e `/rejected`, poi publish con `{templateName, certificateOwnershipToken, parameters: {ThingName: <deviceId>}}`. Il template crea la thing e le attacca la policy inline.
+
+Ogni risposta `rejected` diventa un errore chiaro con status code, error code e messaggio di AWS; ogni fase scade dopo 30 secondi. Il `--device-id` accetta solo lettere, cifre, `:`, `_` e `-` perché diventa sia il `ThingName` sia il nome della cartella dei certificati. Le due fasi usano QoS 1, a differenza della telemetria fire-and-forget.
+
+In caso di successo il comando stampa la thing registrata e salva il materiale unico del dispositivo:
+
+- `certs/device/<deviceId>/cert.pem`
+- `certs/device/<deviceId>/private.key.pem`
+
+Dopo il provisioning, per pubblicare la telemetria su AWS imposta `telemetry.mode` su `aws` in `config.json` (o punta `telemetry.endpoint` alla variabile `AWS_IOT_ENDPOINT`) e usa un `deviceId` coerente con quello provisionato.
+
+Il comando non sovrascrive un dispositivo già provisionato: se `certs/device/<deviceId>/cert.pem` esiste, termina con un errore esplicito. Per riprovisionare occorre rimuovere manualmente la directory del dispositivo, disattivare o revocare il vecchio certificato in AWS (`aws iot update-certificate --certificate-id <id> --new-status INACTIVE`) ed eventualmente eliminare la thing (`aws iot delete-thing --thing-name <deviceId>`). Non esiste un flag `--force`.
 
 ## Connessione AWS IoT Core
 
 La telemetria può essere pubblicata su AWS IoT Core oltre che sulla console. La modalità predefinita resta `console`: con `"mode": "console"` nulla cambia rispetto alle versioni precedenti.
 
-I certificati AWS non vanno committati: `certs/aws/` è in `.gitignore`. Esportali dagli output Terraform e scarica la Root CA Amazon:
+Con `"mode": "aws"` l'emulatore carica il certificato unico del dispositivo da `certs/device/<deviceId>/`, dove lo ha salvato `provision`. Il `clientId` e il topic usano il `deviceId` di `config.json`, così la policy inline del template può legare `iot:Connect` e la pubblicazione al nome della thing. Se i file non esistono, la composizione e i comandi restano validi: è solo l'adattatore AWS, al tentativo di connessione, a scrivere su stderr l'errore con il comando esatto da eseguire e a scartare la telemetria:
 
-```bash
-mkdir -p certs/aws
-terraform output -raw certificate_pem > certs/aws/device.crt
-terraform output -raw private_key > certs/aws/device.key
-curl -sS https://www.amazontrust.com/repository/AmazonRootCA1.pem > certs/aws/AmazonRootCA1.pem
-export AWS_IOT_ENDPOINT="$(terraform output -raw iot_endpoint)"
+```text
+nesxpressed: aws iot: Device certificate for "nesxpressed-device-0001" not found: looked for ".../certs/device/nesxpressed-device-0001/cert.pem" and ".../certs/device/nesxpressed-device-0001/private.key.pem". Run the provisioning command first: npm start -- provision --device-id nesxpressed-device-0001
 ```
 
-Poi imposta `"mode": "aws"` in `config.json`. Se il file contiene anche `"endpoint"`, quel valore ha precedenza sulla variabile d'ambiente. Il comando è lo stesso delle altre modalità:
+Il flusso operativo è quindi: `provision --device-id <deviceId>` una volta, poi `telemetry.mode` su `aws` e i comandi normali:
 
 ```bash
 npm start -- status
 ```
 
-L'adattatore `AwsIotTelemetryPublisher` usa il builder mTLS dell'SDK con `device.crt`, `device.key` e `AmazonRootCA1.pem`, porta 8883 e `clientId` uguale a `deviceId`, così la policy IoT può legare `iot:Connect` al nome della thing. Il dominio e il composition root restano indipendenti dall'SDK.
+L'adattatore `AwsIotTelemetryPublisher` usa il builder mTLS dell'SDK con `cert.pem`, `private.key.pem` e la Root CA configurata in `provisioning.rootCAPath`, porta 8883 e `clientId` uguale a `deviceId`. Il dominio e il composition root restano indipendenti dall'SDK.
 
 La pubblicazione è **fire-and-forget con QoS 0** (`mqtt.QoS.AtMostOnce`): nessun buffer, nessun retry, nessuna coda e nessuna attesa del chiamante. Di conseguenza:
 
@@ -259,6 +311,9 @@ src/
 ├── domain/
 │   ├── errors.ts                  # Errori tipizzati
 │   └── coffee-machine.ts          # Aggregato puro, deterministico e configurazione unica
+├── provisioning/
+│   ├── device-certificates.ts     # Percorsi dei PEM per dispositivo e hint al comando
+│   └── fleet-provisioning.ts      # Flusso iotidentity: CreateKeysAndCertificate + RegisterThing
 ├── telemetry/
 │   ├── aws-iot-publisher.ts       # Adattatore MQTT QoS 0 verso IoT Core
 │   ├── console-publisher.ts       # Adattatore JSON Lines
@@ -272,7 +327,9 @@ Il dominio non importa CLI, filesystem, console, timer o AWS. `CliHandler`, `Bre
 
 ## Limiti intenzionali
 
-- La telemetria cloud è solo MQTT QoS 0: nessun Device Shadow, comando remoto, provisioning o persistenza.
+- La telemetria cloud è solo MQTT QoS 0: nessun Device Shadow, comando remoto o persistenza.
+- Il provisioning usa solo il flusso CreateKeysAndCertificate: nessun flusso CSR, nessuna rotazione dei certificati.
+- La telemetria risolve il certificato dal `deviceId` di `config.json`: un `--device-id` diverso in `provision` richiede un `deviceId` coerente per la pubblicazione.
 - Le fixture di fabbrica non vengono mai usate per connessioni TLS reali.
 - Nessuna persistenza tra processi.
 - Solo espresso; nessuna bevanda con latte o ricette multiple.

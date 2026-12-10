@@ -12,6 +12,7 @@ import {
   createStaticProgram,
   VERSION,
 } from "../src/cli/program";
+import type { ProvisionOptions } from "../src/cli/program";
 import { DomainError } from "../src/domain/errors";
 
 interface RecordedCommand {
@@ -151,6 +152,55 @@ test("rejects brew without --beverage", async () => {
     /required option missing: --beverage <name>/,
   );
   assert.deepEqual(calls, []);
+});
+
+test("routes provision to the provisioning handler", async () => {
+  const { handler } = createMockHandler();
+  const provisioned: Array<{ deviceId: string }> = [];
+  const program = createProgram(handler, {
+    provision: (options: ProvisionOptions) => {
+      provisioned.push({ deviceId: options.deviceId });
+    },
+    writeOut: () => {},
+    writeErr: () => {},
+  });
+
+  await program.parseAsync(["provision", "--device-id", "dev-2"], {
+    from: "user",
+  });
+
+  assert.deepEqual(provisioned, [{ deviceId: "dev-2" }]);
+});
+
+test("rejects provision without --device-id", async () => {
+  const { handler, calls } = createMockHandler();
+  const program = createProgram(handler, {
+    provision: () => {},
+    writeOut: () => {},
+    writeErr: () => {},
+  });
+
+  await assert.rejects(
+    () => program.parseAsync(["provision"], { from: "user" }),
+    /required option missing: --device-id <id>/,
+  );
+  assert.deepEqual(calls, []);
+});
+
+test("rejects a device id that cannot be a thing name", async () => {
+  const { handler } = createMockHandler();
+  const program = createProgram(handler, {
+    provision: () => {},
+    writeOut: () => {},
+    writeErr: () => {},
+  });
+
+  await assert.rejects(
+    () => program.parseAsync(["provision", "--device-id", "../escape"], {
+      from: "user",
+    }),
+    /invalid device id: "\.\.\/escape"/,
+  );
 });
 
 test("handles an unknown command with an English error", async () => {

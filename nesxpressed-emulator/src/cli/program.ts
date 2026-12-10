@@ -15,9 +15,21 @@ export const VERSION = "0.1.0";
 /** Optional factory configuration, useful for tests. */
 export interface ProgramConfiguration {
   version?: string;
+  provision?: ProvisionHandler;
   writeOut?: (text: string) => void;
   writeErr?: (text: string) => void;
 }
+
+/** Validated options for the `provision` command. */
+export interface ProvisionOptions {
+  readonly deviceId: string;
+}
+
+/**
+ * Infrastructure handler invoked by `provision`; composed lazily because the
+ * SDK is only needed for the cloud exchange.
+ */
+export type ProvisionHandler = (options: ProvisionOptions) => void | Promise<void>;
 
 /** Validates a finite, positive numeric amount. */
 export function validateAmount(value: string | undefined): number {
@@ -54,9 +66,39 @@ export function validateBeverage(value: string | undefined): "espresso" {
   return "espresso";
 }
 
+/**
+ * Validates the device id. The same value is used as thing name and as a
+ * directory name, so it only accepts AWS IoT thing name characters.
+ */
+export function validateDeviceId(value: string | undefined): string {
+  if (value === undefined) {
+    throw new InvalidArgumentError(
+      "required option missing: --device-id <id>.",
+    );
+  }
+
+  const deviceId = value.trim();
+  if (!/^[a-zA-Z0-9:_-]+$/.test(deviceId)) {
+    throw new InvalidArgumentError(
+      `invalid device id: "${value}". Use letters, digits, ":", "_" or "-" only.`,
+    );
+  }
+
+  return deviceId;
+}
+
 function requireHandler(handler: CliHandler | undefined): CliHandler {
   if (handler === undefined) {
     throw new Error("Cannot execute commands without runtime composition.");
+  }
+  return handler;
+}
+
+function requireProvisionHandler(
+  handler: ProvisionHandler | undefined,
+): ProvisionHandler {
+  if (handler === undefined) {
+    throw new Error("Cannot provision without runtime composition.");
   }
   return handler;
 }
@@ -149,6 +191,20 @@ function buildProgram(
     .action(async (options: { amount?: string }) => {
       const amount = validateAmount(options.amount);
       await requireHandler(handler).refillCoffee({ amount });
+    });
+
+  program
+    .command("provision")
+    .description(
+      "register the thing via fleet provisioning with the claim certificate",
+    )
+    .option(
+      "-d, --device-id <id>",
+      "device id used as thing name (required)",
+    )
+    .action(async (options: { deviceId?: string }) => {
+      const deviceId = validateDeviceId(options.deviceId);
+      await requireProvisionHandler(configuration.provision)({ deviceId });
     });
 
   // Commander does not know unknown commands: intercept them for a stable

@@ -7,3 +7,7 @@ dist/
 
 # AWS IoT certificates are real secrets and must never be committed.
 certs/aws/
+
+# Claim certificate and per-device certificates are real secrets too.
+certs/claim/
+certs/device/

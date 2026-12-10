@@ -176,7 +176,7 @@ export async function startInteractive(
 
     writeOut(
       "Interactive mode. Commands: status, power-on, power-off, brew --beverage espresso, " +
-        "refill-water --amount N, refill-coffee --amount N, help, exit.\n",
+        "refill-water --amount N, refill-coffee --amount N, provision --device-id <id>, help, exit.\n",
     );
     showPrompt();
   });

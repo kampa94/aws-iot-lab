@@ -11,18 +11,29 @@ export interface FactoryCertificatePaths {
   readonly ca: string;
 }
 
+/** Validated fleet provisioning section, with absolute paths. */
+export interface ProvisioningConfiguration {
+  readonly provisioningTemplate: string;
+  readonly claimCertPath: string;
+  readonly claimKeyPath: string;
+  readonly rootCAPath: string;
+  readonly deviceCertsDir: string;
+}
+
+/** Default fleet provisioning settings, relative to the configuration file. */
+export const DEFAULT_PROVISIONING_SETTINGS: Readonly<ProvisioningConfiguration> = {
+  provisioningTemplate: "nexpressed-fleet-provisioning",
+  claimCertPath: "certs/claim/cert.pem",
+  claimKeyPath: "certs/claim/key.pem",
+  rootCAPath: "certs/aws/AmazonRootCA1.pem",
+  deviceCertsDir: "certs/device",
+};
+
 /** Selected telemetry destination; only `aws` needs a cloud endpoint. */
 export type TelemetryMode = "console" | "aws";
 
 /** Default topic template; `{deviceId}` is expanded at publish time. */
 export const DEFAULT_TELEMETRY_TOPIC = "devices/{deviceId}/telemetry";
-
-/** Default AWS IoT mTLS files, relative to the configuration file. */
-export const DEFAULT_AWS_CERTIFICATE_PATHS: FactoryCertificatePaths = {
-  certificate: "certs/aws/device.crt",
-  privateKey: "certs/aws/device.key",
-  ca: "certs/aws/AmazonRootCA1.pem",
-};
 
 /** Endpoint variable used when the configuration file omits it. */
 export const AWS_IOT_ENDPOINT_VARIABLE = "AWS_IOT_ENDPOINT";
@@ -55,8 +66,8 @@ export interface ApplicationConfiguration {
   };
   readonly certs: {
     readonly factory: FactoryCertificatePaths;
-    readonly aws: FactoryCertificatePaths;
   };
+  readonly provisioning: ProvisioningConfiguration;
 }
 
 export class ConfigurationError extends Error {
@@ -182,6 +193,30 @@ function telemetryTopic(object: JsonObject | undefined): string {
   return topic;
 }
 
+/** Resolves a provisioning path with its default relative to the config file. */
+function provisioningPath(
+  object: JsonObject | undefined,
+  key: "claimCertPath" | "claimKeyPath" | "rootCAPath" | "deviceCertsDir",
+  base: string,
+): string {
+  return resolvedPath(
+    base,
+    optionalNonEmptyString(object, key, `provisioning.${key}`) ??
+      DEFAULT_PROVISIONING_SETTINGS[key],
+  );
+}
+
+/** Resolves the provisioning template name with its default. */
+function provisioningTemplate(object: JsonObject | undefined): string {
+  return (
+    optionalNonEmptyString(
+      object,
+      "provisioningTemplate",
+      "provisioning.provisioningTemplate",
+    ) ?? DEFAULT_PROVISIONING_SETTINGS.provisioningTemplate
+  );
+}
+
 /** Prefers the configured endpoint, then the environment variable. */
 function awsEndpoint(configured: string | undefined): string {
   if (configured !== undefined) {
@@ -193,19 +228,6 @@ function awsEndpoint(configured: string | undefined): string {
   }
   throw new ConfigurationError(
     `Invalid configuration: field "telemetry.endpoint" is required when "telemetry.mode" is "aws"; set it in the configuration file or in the ${AWS_IOT_ENDPOINT_VARIABLE} environment variable.`,
-  );
-}
-
-function certificatePath(
-  object: JsonObject | undefined,
-  key: "certificate" | "privateKey" | "ca",
-  path: string,
-  base: string,
-): string {
-  return resolvedPath(
-    base,
-    optionalNonEmptyString(object, key, path) ??
-      DEFAULT_AWS_CERTIFICATE_PATHS[key],
   );
 }
 
@@ -240,7 +262,7 @@ export function loadConfiguration(
   const simulationJson = asObject(root.simulation, "simulation");
   const certsJson = asObject(root.certs, "certs");
   const factoryJson = asObject(certsJson.factory, "certs.factory");
-  const awsJson = optionalObject(certsJson.aws, "certs.aws");
+  const provisioningJson = optionalObject(root.provisioning, "provisioning");
   const telemetryJson = optionalObject(root.telemetry, "telemetry");
 
   const machine: MachineConfiguration = {
@@ -381,21 +403,13 @@ export function loadConfiguration(
           nonEmptyString(factoryJson, "ca", "certs.factory.ca"),
         ),
       }),
-      aws: Object.freeze({
-        certificate: certificatePath(
-          awsJson,
-          "certificate",
-          "certs.aws.certificate",
-          base,
-        ),
-        privateKey: certificatePath(
-          awsJson,
-          "privateKey",
-          "certs.aws.privateKey",
-          base,
-        ),
-        ca: certificatePath(awsJson, "ca", "certs.aws.ca", base),
-      }),
+    }),
+    provisioning: Object.freeze({
+      provisioningTemplate: provisioningTemplate(provisioningJson),
+      claimCertPath: provisioningPath(provisioningJson, "claimCertPath", base),
+      claimKeyPath: provisioningPath(provisioningJson, "claimKeyPath", base),
+      rootCAPath: provisioningPath(provisioningJson, "rootCAPath", base),
+      deviceCertsDir: provisioningPath(provisioningJson, "deviceCertsDir", base),
     }),
   });
 }

@@ -19,7 +19,7 @@
     "tickMs": 1000
   },
   "telemetry": {
-    "mode": "aws",
+    "mode": "console",
     "topic": "devices/{deviceId}/telemetry",
     "endpoint": null
   },
@@ -28,11 +28,13 @@
       "certificate": "certs/factory/device.crt",
       "privateKey": "certs/factory/device.key",
       "ca": "certs/factory/ca.crt"
-    },
-    "aws": {
-      "certificate": "certs/aws/device.crt",
-      "privateKey": "certs/aws/device.key",
-      "ca": "certs/aws/AmazonRootCA1.pem"
     }
+  },
+  "provisioning": {
+    "provisioningTemplate": "nexpressed-fleet-provisioning",
+    "claimCertPath": "certs/claim/cert.pem",
+    "claimKeyPath": "certs/claim/key.pem",
+    "rootCAPath": "certs/aws/AmazonRootCA1.pem",
+    "deviceCertsDir": "certs/device"
   }
 }

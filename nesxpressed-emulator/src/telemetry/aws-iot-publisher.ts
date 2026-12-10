@@ -1,5 +1,6 @@
 import { iot, mqtt } from "aws-iot-device-sdk-v2";
 
+import { missingDeviceCertificateMessage } from "../provisioning/device-certificates";
 import type { Telemetry, TelemetryPublisher } from "./telemetry";
 
 const AWS_IOT_PORT = 8883;
@@ -79,12 +80,19 @@ function createMqttConnection(
 /**
  * Adapter that publishes telemetry to AWS IoT Core over MQTT with QoS 0.
  * Delivery is fire-and-forget: no buffering, no retry, no queue.
+ *
+ * The device certificate is checked and the MQTT connection is created only in
+ * `start`, so a missing certificate never breaks composition or a command that
+ * does not need AWS telemetry: it only produces a warning with the provisioning
+ * hint.
  */
 export class AwsIotTelemetryPublisher implements TelemetryPublisher {
+  private readonly options: AwsIotPublisherOptions;
+  private readonly factory: MqttConnectionFactory;
   private readonly clientId: string;
   private readonly topicTemplate: string;
   private readonly writeErr: (text: string) => void;
-  private readonly connection: MqttConnectionPort;
+  private connection: MqttConnectionPort | undefined;
   private readonly pending = new Set<Promise<void>>();
   private connected = false;
 
@@ -92,6 +100,8 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
     options: AwsIotPublisherOptions,
     factory: MqttConnectionFactory = createMqttConnection,
   ) {
+    this.options = options;
+    this.factory = factory;
     this.clientId = options.clientId;
     this.topicTemplate = options.topicTemplate;
     this.writeErr =
@@ -99,26 +109,20 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
       ((text: string) => {
         process.stderr.write(text);
       });
-    this.connection = factory(options);
-    this.connection.onConnectionLost(() => {
-      this.connected = false;
-    });
-    this.connection.onReconnected(() => {
-      this.connected = true;
-    });
     // The constructor never waits for the network: startup stays in background.
     void this.start();
   }
 
   public publish(telemetry: Readonly<Telemetry>): void {
-    if (!this.connected) {
+    const connection = this.connection;
+    if (!this.connected || connection === undefined) {
       this.warn("not connected to AWS IoT Core; telemetry dropped.");
       return;
     }
 
     const topic = resolveTopic(this.topicTemplate, this.clientId);
     try {
-      const operation = this.connection.publish(
+      const operation = connection.publish(
         topic,
         JSON.stringify(telemetry),
       );
@@ -138,9 +142,13 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
   /** Waits for in-flight QoS 0 sends, then closes the MQTT connection. */
   public async close(): Promise<void> {
     await Promise.allSettled([...this.pending]);
+    const connection = this.connection;
+    if (connection === undefined) {
+      return;
+    }
     const wasConnected = this.connected;
     try {
-      await this.connection.disconnect();
+      await connection.disconnect();
     } catch (error) {
       // Closing before the first successful connect is expected to fail.
       if (wasConnected) {
@@ -149,9 +157,37 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
     }
   }
 
+  /** Validates the per-device certificate, then connects in the background. */
   private async start(): Promise<void> {
+    const missing = missingDeviceCertificateMessage(
+      this.options.clientId,
+      this.options.certificatePath,
+      this.options.privateKeyPath,
+    );
+    if (missing !== undefined) {
+      this.warn(missing);
+      return;
+    }
+
+    let connection: MqttConnectionPort;
     try {
-      await this.connection.connect();
+      connection = this.factory(this.options);
+    } catch (error) {
+      this.warn(
+        `connection failed: ${describe(error)}; telemetry will be dropped.`,
+      );
+      return;
+    }
+    this.connection = connection;
+    connection.onConnectionLost(() => {
+      this.connected = false;
+    });
+    connection.onReconnected(() => {
+      this.connected = true;
+    });
+
+    try {
+      await connection.connect();
       this.connected = true;
     } catch (error) {
       this.warn(

@@ -164,6 +164,89 @@ test("aws telemetry mode without an endpoint fails at startup", async () => {
   }
 });
 
+test("aws mode with a missing device certificate warns at connect time without failing composition", async () => {
+  const raw = JSON.parse(
+    readFileSync(projectFile("config.json"), "utf8"),
+  ) as Record<string, unknown>;
+  const directory = mkdtempSync(join("/tmp/opencode", "nesxpressed-missing-cert-"));
+  const path = join(directory, "config.json");
+  try {
+    raw.telemetry = {
+      mode: "aws",
+      topic: "devices/{deviceId}/telemetry",
+      endpoint: "example.iot.eu-west-1.amazonaws.com",
+    };
+    raw.provisioning = { deviceCertsDir: join(directory, "device-certs") };
+    raw.certs = {
+      factory: {
+        certificate: projectFile("certs/factory/device.crt"),
+        privateKey: projectFile("certs/factory/device.key"),
+        ca: projectFile("certs/factory/ca.crt"),
+      },
+    };
+    writeFileSync(path, JSON.stringify(raw), "utf8");
+
+    const application = composeApplication(path, {
+      clock: new FixedClock(),
+      writeOut: () => {},
+      writeErr: () => {},
+    });
+    assert.equal(application.configuration.telemetry.mode, "aws");
+    await application.close();
+
+    const result = await runOneShot(["status"], { configurationPath: path });
+
+    assert.equal(result.code, 0);
+    assert.match(
+      result.stderr,
+      /Device certificate for "nesxpressed-device-0001" not found/,
+    );
+    assert.match(
+      result.stderr,
+      /npm start -- provision --device-id nesxpressed-device-0001/,
+    );
+    // AWS mode is the only destination: the dropped telemetry produces no stdout.
+    assert.equal(result.stdout, "");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("provision runs even when no device certificate exists yet", async () => {
+  const raw = JSON.parse(
+    readFileSync(projectFile("config.json"), "utf8"),
+  ) as Record<string, unknown>;
+  const directory = mkdtempSync(join("/tmp/opencode", "nesxpressed-provision-"));
+  const path = join(directory, "config.json");
+  try {
+    raw.telemetry = {
+      mode: "aws",
+      topic: "devices/{deviceId}/telemetry",
+      endpoint: "example.iot.eu-west-1.amazonaws.com",
+    };
+    raw.provisioning = { deviceCertsDir: join(directory, "device-certs") };
+    raw.certs = {
+      factory: {
+        certificate: projectFile("certs/factory/device.crt"),
+        privateKey: projectFile("certs/factory/device.key"),
+        ca: projectFile("certs/factory/ca.crt"),
+      },
+    };
+    writeFileSync(path, JSON.stringify(raw), "utf8");
+
+    const result = await runOneShot(
+      ["provision", "--device-id", "nesxpressed-device-0002"],
+      { configurationPath: path },
+    );
+
+    assert.equal(result.code, 1);
+    // It reached the provisioning exchange: the claim material is missing.
+    assert.match(result.stderr, /Claim certificate not found/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("a configuration error does not produce a stack", async () => {
   const result = await runOneShot(["status"], {
     configurationPath: "/tmp/opencode/config-does-not-exist.json",
