@@ -36,5 +36,8 @@ Ogni macchina possiede lo stesso certificato, ma può essere sostituito.
 3. aggiunta api per modificare desired state
 4. scrittura di un frontend multipiattaforma
 
+#### Come implementare
+1. implementato fleet provisioning by claim nell'emulatore: il comando `provision --device-id <id>` connette con il claim certificate, scambia il certificato unico via CreateKeysAndCertificate e crea la thing via RegisterThing (template `nexpressed-fleet-provisioning`, parametro `ThingName`). Il certificato per dispositivo viene salvato in `certs/device/<deviceId>/` e la telemetria lo usa con clientId uguale al deviceId. Terraform fornisce claim certificate, claim policy e template.
 
-
+#### Come implementare
+1. provisioning by claim: ogni dispositivo ha un cert di default da fabbrica che poi viene sostituito.  implementata una tabella postgres "onboard-list". solo se e presente in tabella si procede con onboarding..  

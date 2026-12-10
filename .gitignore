@@ -1,3 +1,7 @@
 # IDE
 .idea/
 nesxpressed-emulator/certs/factory/*
+
+# Fleet provisioning material: claim and per-device certificates are secrets.
+nesxpressed-emulator/certs/claim/
+nesxpressed-emulator/certs/device/
