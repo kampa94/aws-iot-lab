@@ -15,12 +15,7 @@ output "private_key" {
   sensitive   = true
 }
 
-output "timestream_database_name" {
-  description = "Timestream database for device telemetry"
-  value       = aws_timestreamwrite_database.telemetry.database_name
-}
-
-output "timestream_table_name" {
-  description = "Timestream table for device telemetry"
-  value       = aws_timestreamwrite_table.telemetry.table_name
+output "telemetry_table_name" {
+  description = "DynamoDB table for device telemetry"
+  value       = aws_dynamodb_table.telemetry.name
 }

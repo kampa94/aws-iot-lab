@@ -36,34 +36,18 @@ resource "aws_iot_policy_attachment" "device" {
   target = aws_iot_certificate.device.arn
 }
 
-resource "aws_iot_topic_rule" "telemetry_to_timestream" {
-  name        = "${var.project}_telemetry_to_timestream"
-  description = "Persist device telemetry from devices/+/telemetry to Timestream"
+resource "aws_iot_topic_rule" "telemetry_to_dynamodb" {
+  name        = "${var.project}_telemetry_to_dynamodb"
+  description = "Persist device telemetry from devices/+/telemetry to DynamoDB"
   enabled     = true
   sql_version = "2016-03-23"
-  sql         = "SELECT * FROM 'devices/+/telemetry'"
+  sql         = "SELECT *, topic(2) AS deviceId, floor(time_to_epoch(timestamp, \"yyyy-MM-dd'T'HH:mm:ss.SSS'Z'\") / 1000) + ${var.telemetry_ttl_days * 86400} AS expiresAt FROM 'devices/+/telemetry'"
 
-  timestream {
-    database_name = aws_timestreamwrite_database.telemetry.database_name
-    table_name    = aws_timestreamwrite_table.telemetry.table_name
-    role_arn      = aws_iam_role.iot_timestream_writer.arn
+  dynamodbv2 {
+    role_arn = aws_iam_role.iot_dynamodb_writer.arn
 
-    dimension {
-      name  = "deviceId"
-      value = "$${topic(2)}"
-    }
-    dimension {
-      name  = "event"
-      value = "$${event}"
-    }
-    dimension {
-      name  = "state"
-      value = "$${state}"
-    }
-
-    timestamp {
-      unit  = "MILLISECONDS"
-      value = "$${time_to_epoch(timestamp, \"yyyy-MM-dd'T'HH:mm:ss.SSS'Z'\")}"
+    put_item {
+      table_name = aws_dynamodb_table.telemetry.name
     }
   }
 }
