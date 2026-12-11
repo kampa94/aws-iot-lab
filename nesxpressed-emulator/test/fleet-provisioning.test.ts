@@ -4,7 +4,11 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { deviceCertificatePath } from "../src/provisioning/device-certificates";
-import { provisionFleetDevice } from "../src/provisioning/fleet-provisioning";
+import {
+  provisionFleetDevice,
+  registerThingGateHint,
+  registerThingRejectionMessage,
+} from "../src/provisioning/fleet-provisioning";
 
 function optionsFor(deviceCertsDir: string, deviceId: string) {
   return {
@@ -53,4 +57,38 @@ test("missing claim material is reported when the device is not provisioned yet"
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("403 AccessDenied on RegisterThing explains the onboard-list gate", () => {
+  const message = registerThingRejectionMessage({
+    statusCode: 403,
+    errorCode: "AccessDenied",
+    errorMessage: "Access Denied.",
+  });
+
+  assert.match(
+    message,
+    /^RegisterThing rejected: status 403, code AccessDenied: Access Denied\./,
+  );
+  assert.match(message, /onboard_list/);
+  assert.match(message, /gate pre-provisioning/);
+  assert.match(message, /nexpressed-onboard-hook/);
+});
+
+test("non-403 RegisterThing rejections keep the plain message", () => {
+  const message = registerThingRejectionMessage({
+    statusCode: 400,
+    errorCode: "InvalidRequest",
+    errorMessage: "Bad request.",
+  });
+
+  assert.match(
+    message,
+    /^RegisterThing rejected: status 400, code InvalidRequest: Bad request\.\.$/,
+  );
+  assert.equal(registerThingGateHint(undefined), "");
+  assert.equal(
+    registerThingGateHint({ statusCode: 400, errorCode: "InvalidRequest" }),
+    "",
+  );
 });

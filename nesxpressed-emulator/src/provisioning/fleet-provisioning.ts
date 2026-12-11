@@ -83,13 +83,42 @@ function failure(operation: string, cause: unknown): Error {
 function rejection(
   operation: string,
   response: ErrorResponse | undefined,
+  hint = "",
 ): Error {
   const statusCode = response?.statusCode ?? "unknown status code";
   const errorCode = response?.errorCode ?? "unknown error code";
   const message = response?.errorMessage ?? "no error message";
   return new Error(
-    `${operation} rejected: status ${statusCode}, code ${errorCode}: ${message}.`,
+    `${operation} rejected: status ${statusCode}, code ${errorCode}: ${message}.${hint}`,
   );
+}
+
+/**
+ * The pre-provisioning Lambda gate refuses unknown or already claimed devices
+ * with a generic 403 AccessDenied. The rejection protocol does not carry the
+ * custom reason, so the client points at the onboard list and the hook logs.
+ */
+export function registerThingGateHint(
+  response: ErrorResponse | undefined,
+): string {
+  if (response?.statusCode !== 403 && response?.errorCode !== "AccessDenied") {
+    return "";
+  }
+  return (
+    " Possibile causa: dispositivo non presente in onboard_list o già claimed (gate pre-provisioning). " +
+    "Verificare con l'operatore/backend o nei log CloudWatch della Lambda nexpressed-onboard-hook."
+  );
+}
+
+/** Full rejected message for `RegisterThing`, including the gate hint. */
+export function registerThingRejectionMessage(
+  response: ErrorResponse | undefined,
+): string {
+  return rejection(
+    "RegisterThing",
+    response,
+    registerThingGateHint(response),
+  ).message;
 }
 
 function requiredString(
@@ -209,7 +238,7 @@ function registerThing(
       pending.fail(failure(`${operation} rejection`, error));
       return;
     }
-    pending.fail(rejection(operation, response));
+    pending.fail(new Error(registerThingRejectionMessage(response)));
   };
 
   const subscription: iotidentity.model.RegisterThingSubscriptionRequest = {

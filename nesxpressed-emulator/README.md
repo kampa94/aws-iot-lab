@@ -226,7 +226,7 @@ Il comando apre una connessione MQTT TLS con il claim certificate e un clientId 
 1. **CreateKeysAndCertificate**: subscribe ai topic `$aws/certificates/create/json/accepted` e `/rejected`, poi publish della richiesta. AWS risponde con certificato PEM, chiave privata e certificate ownership token.
 2. **RegisterThing**: subscribe ai topic `$aws/provisioning-templates/<template>/provision/json/accepted` e `/rejected`, poi publish con `{templateName, certificateOwnershipToken, parameters: {ThingName: <deviceId>}}`. Il template crea la thing e le attacca la policy inline.
 
-Ogni risposta `rejected` diventa un errore chiaro con status code, error code e messaggio di AWS; ogni fase scade dopo 30 secondi. Il `--device-id` accetta solo lettere, cifre, `:`, `_` e `-` perché diventa sia il `ThingName` sia il nome della cartella dei certificati. Le due fasi usano QoS 1, a differenza della telemetria fire-and-forget.
+Ogni risposta `rejected` diventa un errore chiaro con status code, error code e messaggio di AWS; ogni fase scade dopo 30 secondi. Un rifiuto `403 AccessDenied` di `RegisterThing` indica il gate on-board: il dispositivo non è in `onboard_list` o è già claimed, quindi la lista va verificata con il backend/l'operatore o nei log CloudWatch della Lambda `nexpressed-onboard-hook`. Il `--device-id` accetta solo lettere, cifre, `:`, `_` e `-` perché diventa sia il `ThingName` sia il nome della cartella dei certificati. Le due fasi usano QoS 1, a differenza della telemetria fire-and-forget.
 
 In caso di successo il comando stampa la thing registrata e salva il materiale unico del dispositivo:
 
