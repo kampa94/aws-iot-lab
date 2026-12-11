@@ -5,7 +5,6 @@ import ErrorBanner from "../components/ErrorBanner.vue";
 import {
     getAggregate,
     getLatest,
-    getTelemetry,
     type AggregateMetric,
     type ApiError,
     type TelemetryBucket,
@@ -33,9 +32,6 @@ function idle<T>(): LoadState<T> {
 }
 
 const latestState = ref<LoadState<TelemetryItem>>(idle());
-const telemetryState = ref<LoadState<readonly TelemetryItem[]>>(
-    idle(),
-);
 const aggregateState = ref<LoadState<readonly TelemetryBucket[]>>(
     idle(),
 );
@@ -110,14 +106,14 @@ async function refresh(): Promise<void> {
     }
     const device = deviceId.value.trim();
     if (device.length === 0) {
-        for (const slot of [latestState, telemetryState, aggregateState]) {
+        for (const slot of [latestState, aggregateState]) {
             slot.value = {kind: "idle"};
         }
         return;
     }
     const timeWindow = windowResolution();
     if ("error" in timeWindow) {
-        for (const slot of [latestState, telemetryState, aggregateState]) {
+        for (const slot of [latestState, aggregateState]) {
             slot.value = {kind: "error", error: timeWindow.error};
         }
         return;
@@ -125,17 +121,11 @@ async function refresh(): Promise<void> {
 
     refreshing.value = true;
     latestState.value = {kind: "loading"};
-    telemetryState.value = {kind: "loading"};
     aggregateState.value = {kind: "loading"};
 
     const latest = getLatest(device).then((result) => {
         latestState.value = result.ok
             ? {kind: "ready", data: result.data}
-            : {kind: "error", error: result.error};
-    });
-    const telemetry = getTelemetry(device, timeWindow.from, timeWindow.to).then((result) => {
-        telemetryState.value = result.ok
-            ? {kind: "ready", data: result.data.items}
             : {kind: "error", error: result.error};
     });
     const aggregate =
@@ -155,7 +145,7 @@ async function refresh(): Promise<void> {
                       : {kind: "error", error: result.error};
               });
 
-    await Promise.allSettled([latest, telemetry, aggregate]);
+    await Promise.allSettled([latest, aggregate]);
     lastUpdated.value = `Aggiornato alle ${timeFormatter.format(new Date())}`;
     refreshing.value = false;
 }
@@ -298,57 +288,6 @@ onMounted(() => {
                         <dd :class="{'numeric-value': row.numeric === true}">{{ row.value }}</dd>
                     </div>
                 </dl>
-            </div>
-        </section>
-
-        <section class="card" aria-labelledby="telemetry-title">
-            <div class="section-heading">
-                <div>
-                    <h2 id="telemetry-title">Telemetria</h2>
-                    <p class="section-note">Massimo 100 record, più recenti in cima.</p>
-                </div>
-            </div>
-            <div aria-live="polite" aria-atomic="true">
-                <p v-if="telemetryState.kind === 'idle'" class="empty-state">
-                    {{ deviceId.trim().length === 0 ? "Inserire un device ID per vedere i dati." : "Premere Aggiorna dati." }}
-                </p>
-                <p v-else-if="telemetryState.kind === 'loading'" class="empty-state">Caricamento…</p>
-                <ErrorBanner
-                    v-else-if="telemetryState.kind === 'error'"
-                    :error="telemetryState.error"
-                    retry-label="Riprova"
-                    @retry="refresh"
-                />
-                <p v-else-if="telemetryState.data.length === 0" class="empty-state">
-                    Nessun record nella finestra selezionata.
-                </p>
-                <div v-else class="table-wrapper" tabindex="0" role="region" aria-label="Tabella telemetrie, scorrevole orizzontalmente">
-                    <table class="data-table">
-                        <caption class="sr-only">Telemetrie del dispositivo</caption>
-                        <thead>
-                            <tr>
-                                <th>Timestamp</th>
-                                <th>Evento</th>
-                                <th>Stato</th>
-                                <th class="numeric">Acqua (ml)</th>
-                                <th class="numeric">Caffè (g)</th>
-                                <th class="numeric">Temperatura (°C)</th>
-                                <th class="numeric">Espressi</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="item in telemetryState.data" :key="item.timestamp">
-                                <td>{{ formatTimestamp(item.timestamp) }}</td>
-                                <td>{{ item.event }}</td>
-                                <td>{{ item.state }}</td>
-                                <td class="numeric">{{ formatNumber(item.waterMl) }}</td>
-                                <td class="numeric">{{ formatNumber(item.coffeeG) }}</td>
-                                <td class="numeric">{{ formatNumber(item.temperatureC) }}</td>
-                                <td class="numeric">{{ formatNumber(item.espressosBrewed) }}</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
             </div>
         </section>
 
