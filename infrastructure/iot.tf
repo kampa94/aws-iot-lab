@@ -112,6 +112,21 @@ resource "aws_iot_provisioning_template" "fleet" {
                 Action   = "iot:Publish"
                 Resource = "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topic/devices/$${iot:Connection.Thing.ThingName}/telemetry"
               },
+              {
+                Effect   = "Allow"
+                Action   = "iot:Publish"
+                Resource = "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topic/$aws/things/$${iot:Connection.Thing.ThingName}/shadow/*"
+              },
+              {
+                Effect   = "Allow"
+                Action   = "iot:Subscribe"
+                Resource = "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topicfilter/$aws/things/$${iot:Connection.Thing.ThingName}/shadow/*"
+              },
+              {
+                Effect   = "Allow"
+                Action   = "iot:Receive"
+                Resource = "arn:aws:iot:${var.region}:${data.aws_caller_identity.current.account_id}:topic/$aws/things/$${iot:Connection.Thing.ThingName}/shadow/*"
+              },
             ]
           }
         }
