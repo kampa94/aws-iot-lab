@@ -43,6 +43,13 @@ export interface ShadowDataClient {
 
 export const SHADOW_DATA_CLIENT = Symbol("SHADOW_DATA_CLIENT");
 
+/** The data-plane SDK rejects bare hostnames: default to https. */
+function dataPlaneEndpoint(endpoint: string): string {
+    return /^[a-z][a-z0-9+.-]*:\/\//i.test(endpoint)
+        ? endpoint
+        : `https://${endpoint}`;
+}
+
 function shadowViewFrom(raw: unknown): ShadowView {
     if (typeof raw !== "object" || raw === null) {
         throw new ShadowError("Device shadow payload is not an object.");
@@ -101,7 +108,7 @@ export class AwsShadowDataClient implements ShadowDataClient {
             ? undefined
             : new IoTDataPlaneClient({
                 region: configuration.region,
-                endpoint: configuration.iotDataEndpoint,
+                endpoint: dataPlaneEndpoint(configuration.iotDataEndpoint),
             });
     }
 
