@@ -23,7 +23,7 @@ import {
     toOnboardRow,
 } from "../src/lib/onboard";
 import {ValidationError} from "../src/lib/validate";
-import {AdminKeyGuard} from "../src/onboard/admin-key.guard";
+import {AdminKeyGuard} from "../src/auth/admin-key.guard";
 import {OnboardService} from "../src/onboard/onboard.service";
 import type {OnboardStore} from "../src/onboard/onboard-store";
 import {

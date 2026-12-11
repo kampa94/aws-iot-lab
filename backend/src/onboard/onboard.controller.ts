@@ -10,8 +10,8 @@ import {
     UseGuards,
 } from "@nestjs/common";
 
+import {AdminKeyGuard} from "../auth/admin-key.guard";
 import type {OnboardRow} from "../lib/onboard";
-import {AdminKeyGuard} from "./admin-key.guard";
 import {OnboardService} from "./onboard.service";
 
 @Controller("onboard-list")

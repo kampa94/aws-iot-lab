@@ -10,6 +10,7 @@ export interface BackendConfiguration {
     readonly port: number;
     readonly adminKey?: string;
     readonly onboardSecretArn?: string;
+    readonly iotDataEndpoint?: string;
 }
 
 export class ConfigurationError extends Error {
@@ -41,7 +42,7 @@ function nonEmptyEnvironmentValue(
 
 function optionalNonEmptyEnvironmentValue(
     environment: NodeJS.ProcessEnv,
-    name: "ADMIN_KEY" | "ONBOARD_DB_SECRET_ARN",
+    name: "ADMIN_KEY" | "ONBOARD_DB_SECRET_ARN" | "IOT_DATA_ENDPOINT",
 ): string | undefined {
     const configured = environment[name];
     if (configured === undefined) {
@@ -96,6 +97,10 @@ export function loadBackendConfiguration(
         environment,
         "ONBOARD_DB_SECRET_ARN",
     );
+    const iotDataEndpoint = optionalNonEmptyEnvironmentValue(
+        environment,
+        "IOT_DATA_ENDPOINT",
+    );
     return Object.freeze({
         region: regionFromEnvironment(environment),
         telemetryTable: nonEmptyEnvironmentValue(
@@ -106,5 +111,6 @@ export function loadBackendConfiguration(
         port: portFromEnvironment(environment),
         ...(adminKey === undefined ? {} : {adminKey}),
         ...(onboardSecretArn === undefined ? {} : {onboardSecretArn}),
+        ...(iotDataEndpoint === undefined ? {} : {iotDataEndpoint}),
     });
 }
