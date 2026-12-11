@@ -43,10 +43,30 @@ export interface AggregateResponse {
   readonly buckets: readonly TelemetryBucket[];
 }
 
+export type OnboardStatus = "pending" | "claimed";
+
+export interface OnboardRow {
+  readonly deviceId: string;
+  readonly status: OnboardStatus;
+  readonly createdAt: string;
+  readonly claimedAt: string | null;
+}
+
+export interface OnboardListResponse {
+  readonly items: readonly OnboardRow[];
+}
+
 export interface ApiError {
   readonly status: number;
   readonly message: string;
 }
+
+export const NETWORK_ERROR_MESSAGE =
+  "Backend non raggiungibile. Verificare che il servizio sia avviato.";
+export const REQUEST_TIMEOUT_MESSAGE = "Tempo scaduto (10 s).";
+export const TELEMETRY_LIMIT = 100;
+
+const REQUEST_TIMEOUT_MS = 10_000;
 
 export type ApiResult<T> =
   | { readonly ok: true; readonly data: T }
@@ -69,11 +89,41 @@ function messageFromBody(body: unknown): string | undefined {
   return undefined;
 }
 
-async function request<T>(path: string): Promise<ApiResult<T>> {
+interface RequestOptions {
+  readonly method?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: unknown;
+}
+
+async function request<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<ApiResult<T>> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => {
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
   try {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...options.headers,
+    };
+    const sendsBody = options.body !== undefined;
+    if (sendsBody) {
+      headers["Content-Type"] = "application/json";
+    }
+
     const response = await fetch(path, {
-      headers: { Accept: "application/json" },
+      method: options.method ?? "GET",
+      headers,
+      signal: controller.signal,
+      ...(sendsBody ? { body: JSON.stringify(options.body) } : {}),
     });
+
+    if (response.status === 204) {
+      return { ok: true, data: undefined as T };
+    }
+
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       return {
@@ -87,17 +137,18 @@ async function request<T>(path: string): Promise<ApiResult<T>> {
       };
     }
     return { ok: true, data: body as T };
-  } catch (error: unknown) {
+  } catch {
     return {
       ok: false,
       error: {
         status: 0,
-        message:
-          error instanceof Error
-            ? error.message
-            : "Impossibile contattare il backend.",
+        message: controller.signal.aborted
+          ? REQUEST_TIMEOUT_MESSAGE
+          : NETWORK_ERROR_MESSAGE,
       },
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -118,7 +169,11 @@ export function getTelemetry(
   from: string,
   to: string,
 ): Promise<ApiResult<TelemetryResponse>> {
-  const query = new URLSearchParams({ from, to, limit: "100" });
+  const query = new URLSearchParams({
+    from,
+    to,
+    limit: String(TELEMETRY_LIMIT),
+  });
   return request<TelemetryResponse>(`${devicePath(deviceId)}/telemetry?${query}`);
 }
 
@@ -131,5 +186,44 @@ export function getAggregate(
   const query = new URLSearchParams({ from, to, bucket: String(bucket) });
   return request<AggregateResponse>(
     `${devicePath(deviceId)}/telemetry/aggregate?${query}`,
+  );
+}
+
+const ONBOARD_DEVICE_ID_PATTERN = /^[a-zA-Z0-9:_-]{1,128}$/;
+
+export function isValidDeviceId(deviceId: string): boolean {
+  return ONBOARD_DEVICE_ID_PATTERN.test(deviceId);
+}
+
+function adminHeaders(adminKey: string): Record<string, string> {
+  return { "X-Admin-Key": adminKey };
+}
+
+export function getOnboardList(
+  adminKey: string,
+): Promise<ApiResult<OnboardListResponse>> {
+  return request<OnboardListResponse>("/api/onboard-list", {
+    headers: adminHeaders(adminKey),
+  });
+}
+
+export function addOnboardDevice(
+  adminKey: string,
+  deviceId: string,
+): Promise<ApiResult<OnboardRow>> {
+  return request<OnboardRow>("/api/onboard-list", {
+    method: "POST",
+    headers: adminHeaders(adminKey),
+    body: { deviceId },
+  });
+}
+
+export function deleteOnboardDevice(
+  adminKey: string,
+  deviceId: string,
+): Promise<ApiResult<undefined>> {
+  return request<undefined>(
+    `/api/onboard-list/${encodeURIComponent(deviceId)}`,
+    { method: "DELETE", headers: adminHeaders(adminKey) },
   );
 }

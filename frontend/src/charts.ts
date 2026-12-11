@@ -6,6 +6,15 @@ export interface SparklinePoint {
   readonly value: number;
 }
 
+const METRIC_PRESENTATION: Readonly<
+  Record<AggregateMetric, { readonly label: string; readonly unit: string }>
+> = {
+  temperatureC: { label: "Temperatura", unit: "°C" },
+  waterMl: { label: "Acqua", unit: "ml" },
+  coffeeG: { label: "Caffè", unit: "g" },
+  espressosBrewed: { label: "Espressi", unit: "espressi" },
+};
+
 function escapeMarkup(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -47,6 +56,8 @@ export function sparkline(points: readonly SparklinePoint[]): string {
   const values = validPoints.map((point) => point.value);
   const minimum = Math.min(...values);
   const maximum = Math.max(...values);
+  const summary = `Temperatura: ${validPoints.length} punti, da ${formatNumber(minimum)} a ${formatNumber(maximum)} °C`;
+  const rangeDescription = `Intervallo dati: da ${formatNumber(minimum)} a ${formatNumber(maximum)} °C.`;
   const padding =
     minimum === maximum
       ? Math.max(Math.abs(minimum) * 0.05, 1)
@@ -91,7 +102,7 @@ export function sparkline(points: readonly SparklinePoint[]): string {
       ? `<text class="chart-label" x="${coordinate(x(first.time))}" y="${height - 12}" text-anchor="middle">${escapeMarkup(firstLabel)}</text>`
       : `<text class="chart-label" x="${margin.left}" y="${height - 12}" text-anchor="start">${escapeMarkup(firstLabel)}</text><text class="chart-label" x="${width - margin.right}" y="${height - 12}" text-anchor="end">${escapeMarkup(lastLabel)}</text>`;
 
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Andamento temperatura"><title>Andamento temperatura</title>${ticks}<line class="chart-axis" x1="${margin.left}" y1="${height - margin.bottom}" x2="${width - margin.right}" y2="${height - margin.bottom}"></line><path class="sparkline-path" d="${path}"></path>${pointMarkup}${timeLabels}</svg>`;
+  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeMarkup(summary)}" aria-describedby="sparkline-range"><title>${escapeMarkup(summary)}</title><desc id="sparkline-range">${escapeMarkup(rangeDescription)}</desc>${ticks}<line class="chart-axis" x1="${margin.left}" y1="${height - margin.bottom}" x2="${width - margin.right}" y2="${height - margin.bottom}"></line><path class="sparkline-path" d="${path}"></path>${pointMarkup}${timeLabels}</svg>`;
 }
 
 export function bucketBars(
@@ -118,9 +129,15 @@ export function bucketBars(
     );
   }
 
+  const presentation = METRIC_PRESENTATION[metric];
+  const dataMinimum = Math.min(...data.map((entry) => entry.statistics.min));
+  const dataMaximum = Math.max(...data.map((entry) => entry.statistics.max));
+  const summary = `${presentation.label}: ${data.length} bucket, da ${formatNumber(dataMinimum)} a ${formatNumber(dataMaximum)} ${presentation.unit}`;
+  const rangeDescription = `Intervallo dati: da ${formatNumber(dataMinimum)} a ${formatNumber(dataMaximum)} ${presentation.unit}.`;
+
   const width = 960;
   const height = 320;
-  const margin = { top: 24, right: 24, bottom: 88, left: 68 };
+  const margin = { top: 24, right: 24, bottom: 88, left: 104 };
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
   const plotBottom = height - margin.bottom;
@@ -168,7 +185,7 @@ export function bucketBars(
     })
     .join("");
 
-  const labelEvery = Math.max(1, Math.ceil(data.length / 8));
+  const labelEvery = Math.max(1, Math.ceil(data.length / 6));
   const labels = data
     .map((entry, index) => {
       if (index % labelEvery !== 0 && index !== data.length - 1) {
@@ -183,9 +200,9 @@ export function bucketBars(
   const grid = [domainMaximum, domainMinimum]
     .map((value) => {
       const gridY = y(value);
-      return `<line class="chart-grid" x1="${margin.left}" y1="${coordinate(gridY)}" x2="${width - margin.right}" y2="${coordinate(gridY)}"></line><text class="chart-label" x="${margin.left - 10}" y="${coordinate(gridY)}" text-anchor="end" dominant-baseline="middle">${escapeMarkup(formatNumber(value))}</text>`;
+      return `<line class="chart-grid" x1="${margin.left}" y1="${coordinate(gridY)}" x2="${width - margin.right}" y2="${coordinate(gridY)}"></line><text class="chart-label" x="${margin.left - 10}" y="${coordinate(gridY)}" text-anchor="end" dominant-baseline="middle">${escapeMarkup(formatNumber(value))} ${escapeMarkup(presentation.unit)}</text>`;
     })
     .join("");
 
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Aggregazione ${escapeMarkup(metric)}"><title>Aggregazione ${escapeMarkup(metric)}: barre avg e whiskers min/max</title>${grid}<line class="chart-axis" x1="${margin.left}" y1="${plotBottom}" x2="${width - margin.right}" y2="${plotBottom}"></line><line class="chart-zero" x1="${margin.left}" y1="${coordinate(zeroY)}" x2="${width - margin.right}" y2="${coordinate(zeroY)}"></line>${bars}${labels}</svg>`;
+  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeMarkup(summary)}" aria-describedby="aggregate-range"><title>${escapeMarkup(summary)}: barre avg e whiskers min/max</title><desc id="aggregate-range">${escapeMarkup(rangeDescription)}</desc>${grid}<line class="chart-axis" x1="${margin.left}" y1="${plotBottom}" x2="${width - margin.right}" y2="${plotBottom}"></line><line class="chart-zero" x1="${margin.left}" y1="${coordinate(zeroY)}" x2="${width - margin.right}" y2="${coordinate(zeroY)}"></line>${bars}${labels}</svg>`;
 }
