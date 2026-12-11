@@ -102,6 +102,7 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
   private connection: MqttConnectionPort | undefined;
   private readonly pending = new Set<Promise<void>>();
   private connected = false;
+  private closing = false;
 
   public constructor(
     options: AwsIotPublisherOptions,
@@ -148,6 +149,9 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
 
   /** Waits for in-flight QoS 0 sends, then closes the MQTT connection. */
   public async close(): Promise<void> {
+    // Set synchronously: a connect resolving after this point must not
+    // attach the device shadow to a connection that is going away.
+    this.closing = true;
     await Promise.allSettled([...this.pending]);
     const connection = this.connection;
     if (connection === undefined) {
@@ -195,6 +199,11 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
 
     try {
       await connection.connect();
+      if (this.closing) {
+        // `close()` ran while the connection was still being established:
+        // do not attach co-located services to a dying connection.
+        return;
+      }
       this.connected = true;
       const rawConnection = connection.mqttConnection;
       if (rawConnection !== undefined && this.options.onConnected !== undefined) {
