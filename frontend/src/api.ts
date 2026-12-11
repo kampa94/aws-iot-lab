@@ -56,6 +56,22 @@ export interface OnboardListResponse {
   readonly items: readonly OnboardRow[];
 }
 
+/** Desired-state fields accepted by the backend shadow API. */
+export interface DesiredInput {
+  readonly power?: "on" | "off";
+  readonly waterMl?: number;
+  readonly coffeeG?: number;
+  readonly brew?: true;
+}
+
+/** Classic-shadow view returned by the backend. */
+export interface ShadowView {
+  readonly desired: Readonly<Record<string, unknown>> | null;
+  readonly reported: Readonly<Record<string, unknown>> | null;
+  readonly version: number | null;
+  readonly timestamp: number | null;
+}
+
 export interface ApiError {
   readonly status: number;
   readonly message: string;
@@ -226,4 +242,25 @@ export function deleteOnboardDevice(
     `/api/onboard-list/${encodeURIComponent(deviceId)}`,
     { method: "DELETE", headers: adminHeaders(adminKey) },
   );
+}
+
+export function getShadow(
+  adminKey: string,
+  deviceId: string,
+): Promise<ApiResult<ShadowView>> {
+  return request<ShadowView>(`${devicePath(deviceId)}/shadow`, {
+    headers: adminHeaders(adminKey),
+  });
+}
+
+export function setDesiredState(
+  adminKey: string,
+  deviceId: string,
+  desired: DesiredInput,
+): Promise<ApiResult<ShadowView>> {
+  return request<ShadowView>(`${devicePath(deviceId)}/shadow/desired`, {
+    method: "PUT",
+    headers: adminHeaders(adminKey),
+    body: desired,
+  });
 }

@@ -5,9 +5,12 @@ import {
   getHealth,
   getLatest,
   getOnboardList,
+  getShadow,
   isValidDeviceId,
+  setDesiredState,
   type AggregateMetric,
   type ApiError,
+  type DesiredInput,
 } from "./api";
 import {
   dateTimeLocalToIso,
@@ -26,6 +29,8 @@ import {
   renderNotice,
   renderOnboard,
   renderOnboardError,
+  renderShadow,
+  renderShadowError,
 } from "./render";
 import "./style.css";
 
@@ -453,6 +458,206 @@ ui.onboardLoadButton.addEventListener("click", () => {
   void loadOnboardList();
 });
 
+let shadowLoading = false;
+let shadowApplying = false;
+
+function shadowBusy(): boolean {
+  return shadowLoading || shadowApplying;
+}
+
+function updateShadowButtons(): void {
+  const busy = shadowBusy();
+  for (const button of [ui.shadowLoadButton, ui.shadowApply]) {
+    if (busy) {
+      button.setAttribute("aria-disabled", "true");
+    } else {
+      button.removeAttribute("aria-disabled");
+    }
+  }
+}
+
+interface ShadowLoadOptions {
+  readonly successNotice?: string;
+}
+
+async function loadShadow(options: ShadowLoadOptions = {}): Promise<void> {
+  if (shadowBusy()) {
+    return;
+  }
+  const deviceId = ui.deviceInput.value.trim();
+  if (deviceId.length === 0) {
+    renderNotice(
+      ui.shadowNotice,
+      "Inserire un device ID nel pannello dei filtri.",
+      true,
+    );
+    ui.deviceInput.focus();
+    return;
+  }
+  const adminKey = readAdminKey();
+  if (adminKey.length === 0) {
+    renderNotice(
+      ui.shadowNotice,
+      "Inserire la chiave admin nel pannello onboard.",
+      true,
+    );
+    ui.onboardKeyInput.focus();
+    return;
+  }
+
+  const hadFocus = focusWasInside(ui.shadowContent);
+  clearNotice(ui.shadowNotice);
+  shadowLoading = true;
+  updateShadowButtons();
+  ui.shadowContent.setAttribute("aria-busy", "true");
+  renderLoading(ui.shadowContent);
+  try {
+    const result = await getShadow(adminKey, deviceId);
+    if (result.ok) {
+      renderShadow(ui.shadowContent, result);
+    } else {
+      renderShadowError(ui.shadowContent, result.error, retryShadowLoad);
+    }
+    if (options.successNotice !== undefined) {
+      renderNotice(ui.shadowNotice, options.successNotice, true);
+    }
+    restoreFocus(ui.shadowTitle, hadFocus);
+  } finally {
+    shadowLoading = false;
+    ui.shadowContent.removeAttribute("aria-busy");
+    updateShadowButtons();
+  }
+}
+
+function retryShadowLoad(): void {
+  void loadShadow();
+}
+
+type DesiredResolution =
+  | { readonly ok: true; readonly desired: DesiredInput }
+  | { readonly ok: false; readonly message: string };
+
+/** Reads the command form: empty fields are omitted from the desired state. */
+function resolveDesired(): DesiredResolution {
+  const power =
+    ui.shadowPower.value === "on" || ui.shadowPower.value === "off"
+      ? ui.shadowPower.value
+      : undefined;
+
+  const readLevel = (
+    input: HTMLInputElement,
+    field: string,
+  ): number | undefined | string => {
+    const raw = input.value.trim();
+    if (raw.length === 0) {
+      return undefined;
+    }
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value < 0) {
+      return `Il campo "${field}" deve essere un intero maggiore o uguale a 0.`;
+    }
+    return value;
+  };
+
+  const water = readLevel(ui.shadowWater, "Acqua target (ml)");
+  if (typeof water === "string") {
+    return { ok: false, message: water };
+  }
+  const coffee = readLevel(ui.shadowCoffee, "Caffè target (g)");
+  if (typeof coffee === "string") {
+    return { ok: false, message: coffee };
+  }
+  const brew = ui.shadowBrew.checked;
+
+  if (
+    power === undefined
+    && water === undefined
+    && coffee === undefined
+    && !brew
+  ) {
+    return {
+      ok: false,
+      message: "Compilare almeno un campo del desired state.",
+    };
+  }
+  return {
+    ok: true,
+    desired: {
+      ...(power === undefined ? {} : { power }),
+      ...(water === undefined ? {} : { waterMl: water }),
+      ...(coffee === undefined ? {} : { coffeeG: coffee }),
+      ...(brew ? { brew: true as const } : {}),
+    },
+  };
+}
+
+async function applyDesired(): Promise<void> {
+  if (shadowBusy()) {
+    return;
+  }
+  const deviceId = ui.deviceInput.value.trim();
+  if (deviceId.length === 0) {
+    renderNotice(
+      ui.shadowNotice,
+      "Inserire un device ID nel pannello dei filtri.",
+      true,
+    );
+    ui.deviceInput.focus();
+    return;
+  }
+  const adminKey = readAdminKey();
+  if (adminKey.length === 0) {
+    renderNotice(
+      ui.shadowNotice,
+      "Inserire la chiave admin nel pannello onboard.",
+      true,
+    );
+    ui.onboardKeyInput.focus();
+    return;
+  }
+  const resolution = resolveDesired();
+  if (!resolution.ok) {
+    renderNotice(ui.shadowNotice, resolution.message, true);
+    return;
+  }
+
+  clearNotice(ui.shadowNotice);
+  shadowApplying = true;
+  updateShadowButtons();
+  ui.shadowApply.textContent = "Invio…";
+  try {
+    const result = await setDesiredState(adminKey, deviceId, resolution.desired);
+    if (!result.ok) {
+      renderShadowError(ui.shadowContent, result.error, () => {
+        void applyDesired();
+      });
+      return;
+    }
+    shadowApplying = false;
+    updateShadowButtons();
+    await loadShadow({
+      successNotice: "Desired inviato alla macchina.",
+    });
+  } finally {
+    shadowApplying = false;
+    ui.shadowApply.textContent = "Invia desired";
+    updateShadowButtons();
+  }
+}
+
+ui.shadowForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void applyDesired();
+});
+
+ui.shadowLoadButton.addEventListener("click", () => {
+  void loadShadow();
+});
+
 renderNotice(ui.onboardContent, "Inserire la chiave admin e premere Carica.");
+renderNotice(
+  ui.shadowContent,
+  "Chiave admin (pannello onboard) e device ID nei filtri, poi Carica shadow.",
+);
 
 void refresh();

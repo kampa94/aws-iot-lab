@@ -10,6 +10,7 @@ import type {
   HealthResponse,
   OnboardListResponse,
   OnboardRow,
+  ShadowView,
   TelemetryBucket,
   TelemetryItem,
 } from "./api";
@@ -59,6 +60,16 @@ export interface UI {
   readonly onboardContent: HTMLElement;
   readonly onboardNotice: HTMLElement;
   readonly onboardTitle: HTMLElement;
+  readonly shadowTitle: HTMLElement;
+  readonly shadowLoadButton: HTMLButtonElement;
+  readonly shadowForm: HTMLFormElement;
+  readonly shadowPower: HTMLSelectElement;
+  readonly shadowWater: HTMLInputElement;
+  readonly shadowCoffee: HTMLInputElement;
+  readonly shadowBrew: HTMLInputElement;
+  readonly shadowApply: HTMLButtonElement;
+  readonly shadowNotice: HTMLElement;
+  readonly shadowContent: HTMLElement;
 }
 
 function requiredElement<T extends Element>(
@@ -186,6 +197,44 @@ export function buildUI(root: HTMLElement): UI {
         <div id="onboard-notice"></div>
         <div id="onboard-content" role="status" aria-live="polite" aria-atomic="true"></div>
       </section>
+
+      <section class="card" aria-labelledby="shadow-title">
+        <div class="section-heading">
+          <div>
+            <h2 id="shadow-title" tabindex="-1">Comandi macchina <span class="admin-badge">Admin</span></h2>
+            <p class="section-note">Digital twin: desired state per il device del campo Device ID.</p>
+            <p class="section-note">Usa la chiave admin inserita nel pannello onboard.</p>
+          </div>
+        </div>
+        <div class="controls onboard-controls">
+          <button id="shadow-load-button" type="button" class="secondary-button">Carica shadow</button>
+        </div>
+        <form id="shadow-form" class="controls onboard-controls" novalidate>
+          <label class="field" for="shadow-power">
+            <span>Accensione</span>
+            <select id="shadow-power" aria-label="Accensione desired">
+              <option value="" selected>— invariato</option>
+              <option value="on">on</option>
+              <option value="off">off</option>
+            </select>
+          </label>
+          <label class="field" for="shadow-water">
+            <span>Acqua target (ml)</span>
+            <input id="shadow-water" type="number" min="0" step="1" placeholder="es. 900" inputmode="numeric" />
+          </label>
+          <label class="field" for="shadow-coffee">
+            <span>Caffè target (g)</span>
+            <input id="shadow-coffee" type="number" min="0" step="1" placeholder="es. 200" inputmode="numeric" />
+          </label>
+          <label class="field field--check" for="shadow-brew">
+            <input id="shadow-brew" type="checkbox" />
+            <span>Espresso (one-shot)</span>
+          </label>
+          <button id="shadow-apply" type="submit">Invia desired</button>
+        </form>
+        <div id="shadow-notice"></div>
+        <div id="shadow-content" role="status" aria-live="polite" aria-atomic="true"></div>
+      </section>
     </main>
   `;
 
@@ -217,6 +266,16 @@ export function buildUI(root: HTMLElement): UI {
     onboardContent: requiredElement<HTMLElement>(root, "#onboard-content"),
     onboardNotice: requiredElement<HTMLElement>(root, "#onboard-notice"),
     onboardTitle: requiredElement<HTMLElement>(root, "#onboard-title"),
+    shadowTitle: requiredElement<HTMLElement>(root, "#shadow-title"),
+    shadowLoadButton: requiredElement<HTMLButtonElement>(root, "#shadow-load-button"),
+    shadowForm: requiredElement<HTMLFormElement>(root, "#shadow-form"),
+    shadowPower: requiredElement<HTMLSelectElement>(root, "#shadow-power"),
+    shadowWater: requiredElement<HTMLInputElement>(root, "#shadow-water"),
+    shadowCoffee: requiredElement<HTMLInputElement>(root, "#shadow-coffee"),
+    shadowBrew: requiredElement<HTMLInputElement>(root, "#shadow-brew"),
+    shadowApply: requiredElement<HTMLButtonElement>(root, "#shadow-apply"),
+    shadowNotice: requiredElement<HTMLElement>(root, "#shadow-notice"),
+    shadowContent: requiredElement<HTMLElement>(root, "#shadow-content"),
   };
 }
 
@@ -503,6 +562,26 @@ const ONBOARD_ERROR_MESSAGES: Readonly<Record<number, string>> = {
   503: "API admin disabilitata sul backend",
 };
 
+const SHADOW_ERROR_MESSAGES: Readonly<Record<number, string>> = {
+  400: "Campi desired non validi",
+  401: "Chiave admin non valida",
+  404: "Nessuno shadow per il device",
+  503: "API shadow disabilitata sul backend",
+};
+
+export function renderShadowError(
+  element: HTMLElement,
+  error: ApiError,
+  onRetry?: () => void,
+): void {
+  renderError(
+    element,
+    error,
+    onRetry,
+    SHADOW_ERROR_MESSAGES[error.status],
+  );
+}
+
 export function renderOnboardError(
   element: HTMLElement,
   error: ApiError,
@@ -618,4 +697,108 @@ export function renderOnboard(
   element.replaceChildren(
     tableContainer(table, "Tabella onboard, scorrevole orizzontalmente"),
   );
+}
+
+const SHADOW_DESIRED_LABELS: Readonly<Record<string, string>> = {
+  power: "Accensione",
+  waterMl: "Acqua target (ml)",
+  coffeeG: "Caffè target (g)",
+  brew: "Espresso",
+};
+
+const SHADOW_REPORTED_LABELS: Readonly<Record<string, string>> = {
+  state: "Stato",
+  waterMl: "Acqua (ml)",
+  coffeeG: "Caffè (g)",
+  temperatureC: "Temperatura (°C)",
+  espressosBrewed: "Espressi",
+  updatedAt: "Aggiornato",
+};
+
+interface ShadowRow {
+  label: string;
+  value: string;
+  numeric?: boolean;
+}
+
+function shadowRow(
+  key: string,
+  label: string,
+  value: unknown,
+): ShadowRow {
+  if (key === "brew") {
+    return { label, value: value === true ? "richiesto" : String(value) };
+  }
+  if (key === "updatedAt") {
+    return {
+      label,
+      value: typeof value === "string" ? formatTimestamp(value) : String(value),
+    };
+  }
+  if (typeof value === "number") {
+    return {
+      label,
+      value: formatNumber(value),
+      ...(key === "power" || key === "state" ? {} : { numeric: true }),
+    };
+  }
+  return { label, value: String(value) };
+}
+
+function shadowSection(
+  labels: Readonly<Record<string, string>>,
+  state: Readonly<Record<string, unknown>> | null,
+  emptyMessage: string,
+): HTMLElement[] {
+  if (state === null) {
+    return [messageParagraph(emptyMessage, "empty-state")];
+  }
+  const rows: ShadowRow[] = [];
+  for (const [key, label] of Object.entries(labels)) {
+    if (Object.hasOwn(state, key)) {
+      rows.push(shadowRow(key, label, state[key]));
+    }
+  }
+  if (rows.length === 0) {
+    return [messageParagraph(emptyMessage, "empty-state")];
+  }
+  return [createDefinitionList(rows)];
+}
+
+/** Renders desired and reported shadow sections with their labels. */
+export function renderShadow(
+  element: HTMLElement,
+  result: ApiResult<ShadowView>,
+  onRetry?: () => void,
+): void {
+  if (!result.ok) {
+    renderShadowError(element, result.error, onRetry);
+    return;
+  }
+  const view = result.data;
+
+  const wrapper = document.createElement("div");
+  wrapper.className = "shadow-state";
+  wrapper.append(
+    messageParagraph(
+      view.version === null
+        ? "Versione shadow non disponibile."
+        : `Versione shadow: ${formatNumber(view.version, 0)}`,
+      "section-note",
+    ),
+    messageParagraph("Desired (obiettivo cloud)", "section-note"),
+    ...shadowSection(
+      SHADOW_DESIRED_LABELS,
+      view.desired,
+      "Nessuno stato desired.",
+    ),
+    messageParagraph("Reported (stato macchina)", "section-note"),
+    ...shadowSection(
+      SHADOW_REPORTED_LABELS,
+      view.reported,
+      "La macchina non ha ancora riportato lo stato.",
+    ),
+  );
+
+  element.replaceChildren(wrapper);
 }

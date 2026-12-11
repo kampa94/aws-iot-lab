@@ -210,6 +210,17 @@ h2 {
   width: 100%;
 }
 
+.field--check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.field--check input {
+  width: auto;
+  accent-color: var(--color-accent, currentColor);
+}
+
 .status-pill {
   flex: none;
   padding: 0.42rem 0.72rem;
