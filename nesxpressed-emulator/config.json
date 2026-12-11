@@ -19,7 +19,7 @@
     "tickMs": 1000
   },
   "telemetry": {
-    "mode": "console",
+    "mode": "aws",
     "topic": "devices/{deviceId}/telemetry",
     "endpoint": null
   },
