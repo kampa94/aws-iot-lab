@@ -19,3 +19,13 @@ output "telemetry_table_name" {
   description = "DynamoDB table for device telemetry"
   value       = aws_dynamodb_table.telemetry.name
 }
+
+output "onboard_db_address" {
+  description = "Address of the RDS PostgreSQL instance holding onboard_list"
+  value       = aws_db_instance.onboard.address
+}
+
+output "onboard_db_secret_arn" {
+  description = "Secrets Manager secret with the onboard DB credentials (username, password, host, port, dbname)"
+  value       = aws_secretsmanager_secret.onboard_db.arn
+}

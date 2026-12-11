@@ -1,0 +1,11 @@
+{
+  "name": "onboard-hook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AWS IoT fleet provisioning pre-provisioning hook: allows only device ids listed in the onboard_list Postgres table.",
+  "main": "index.js",
+  "dependencies": {
+    "@aws-sdk/client-secrets-manager": "^3.632.0",
+    "pg": "^8.12.0"
+  }
+}

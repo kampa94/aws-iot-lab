@@ -69,6 +69,15 @@ resource "aws_iot_provisioning_template" "fleet" {
   enabled               = true
   provisioning_role_arn = aws_iam_role.iot_provisioning.arn
 
+  # Pre-provisioning gate: only device ids with a pending row in the
+  # onboard_list Postgres table may complete provisioning. The hook claims
+  # the row atomically and fails closed (allowProvisioning: false) on any
+  # error or unknown device.
+  pre_provisioning_hook {
+    payload_version = "2020-04-01"
+    target_arn      = aws_lambda_function.onboard_hook.arn
+  }
+
   template_body = jsonencode({
     Parameters = {
       ThingName = { Type = "String" }
