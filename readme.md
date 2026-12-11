@@ -60,6 +60,9 @@ di test. Da implementare il prod**
 - Emulatore: `IotShadowClientv2` dell'SDK JS v2 sulla stessa connessione MQTT della telemetria; resync del desired all'avvio, delta applicati con gli stessi handler della CLI; il reported non viene ripubblicato se invariato (loop guard).
 - Frontend: pannello "Comandi macchina" che legge desired/reported e invia i campi compilati.
 
+##### console frontend (Vue)
+Refactor completo: Vue 3 + vue-router (hash mode) con shell dashboard — sidebar (Dispositivo, Comandi, Statistiche, Admin), topbar con health pill e toggle tema chiaro/scuro (persistenza localStorage, primo avvio da `prefers-color-scheme`). Device selezionato e chiave admin condivisi via composables; la chiave resta solo in memoria. `api.ts`, `charts.ts`, `formatting.ts` riusati senza modifiche.
+
 ## Todo later (cose che mi vengono in mente)
 - implementazione cognito per managing utenti
 - caricamento backend su ec2
