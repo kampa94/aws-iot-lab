@@ -87,12 +87,16 @@ function withAwsTelemetry(
 }
 
 test("loads project configuration and validates real values", () => {
-  const configuration = loadConfiguration(projectFile("config.json"));
+  // The project config uses telemetry mode "aws" without a file endpoint:
+  // the environment supplies it, exactly like a real device run.
+  withEnvironment("project-test-endpoint", () => {
+    const configuration = loadConfiguration(projectFile("config.json"));
 
-  assert.equal(configuration.deviceId, "nesxpressed-device-0001");
-  assert.equal(configuration.machine.targetTemperatureC, 93);
-  assert.equal(configuration.machine.recipe.durationMs, 3000);
-  assert.ok(Object.isFrozen(configuration.machine));
+    assert.equal(configuration.deviceId, "nesxpressed-device-0001");
+    assert.equal(configuration.machine.targetTemperatureC, 93);
+    assert.equal(configuration.machine.recipe.durationMs, 3000);
+    assert.ok(Object.isFrozen(configuration.machine));
+  });
 });
 
 test("resolves certificates relative to the config file instead of cwd", () => {
@@ -282,12 +286,19 @@ test("defaults telemetry to console and resolves default provisioning paths", ()
   });
 });
 
-test("loads the project telemetry section in console mode", () => {
-  const configuration = loadConfiguration(projectFile("config.json"));
+test("loads the project telemetry section in aws mode", () => {
+  // The project config file has no telemetry.endpoint: the environment
+  // variable must supply it, like the local device run does.
+  withEnvironment("project-test-endpoint", () => {
+    const configuration = loadConfiguration(projectFile("config.json"));
 
-  assert.equal(configuration.telemetry.mode, "console");
-  assert.equal(configuration.telemetry.topic, DEFAULT_TELEMETRY_TOPIC);
-  assert.equal(configuration.telemetry.endpoint, undefined);
+    assert.equal(configuration.telemetry.mode, "aws");
+    assert.equal(configuration.telemetry.topic, DEFAULT_TELEMETRY_TOPIC);
+    if (configuration.telemetry.mode !== "aws") {
+      throw new Error("unreachable: mode already asserted");
+    }
+    assert.equal(configuration.telemetry.endpoint, "project-test-endpoint");
+  });
 });
 
 test("loads provisioning overrides relative to the config file", () => {

@@ -109,6 +109,11 @@ export class CoffeeService implements CliHandler {
     this.machine.advance(milliseconds);
   }
 
+  /** Snapshot used by the device shadow to build the reported state. */
+  public snapshot(): Readonly<MachineSnapshot> {
+    return this.machine.snapshot();
+  }
+
   /** Publication used by the interactive adapter timer. */
   public publishPeriodicTelemetry(): void {
     this.publish("periodic");

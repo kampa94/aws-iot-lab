@@ -14,6 +14,41 @@ interface StartOverrides {
   clock?: FixedClock;
 }
 
+/**
+ * Writes a temp copy of the project config with console telemetry and
+ * absolute certificate paths: hermetic composition, no network. The live
+ * config.json switches to `aws` for real device runs, so tests must not
+ * depend on that mode.
+ */
+async function withProjectConfigInConsoleMode(
+  run: (path: string) => Promise<void>,
+): Promise<void> {
+  const raw = JSON.parse(
+    readFileSync(projectFile("config.json"), "utf8"),
+  ) as Record<string, unknown>;
+  const directory = mkdtempSync(join("/tmp/opencode", "nesxpressed-console-"));
+  const path = join(directory, "config.json");
+  try {
+    raw.telemetry = {
+      mode: "console",
+      topic: "devices/{deviceId}/telemetry",
+      endpoint: null,
+    };
+    raw.certs = {
+      factory: {
+        certificate: projectFile("certs/factory/device.crt"),
+        privateKey: projectFile("certs/factory/device.key"),
+        ca: projectFile("certs/factory/ca.crt"),
+      },
+    };
+    raw.provisioning = { deviceCertsDir: join(directory, "device-certs") };
+    writeFileSync(path, JSON.stringify(raw), "utf8");
+    await run(path);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 async function runOneShot(args: string[], overrides: StartOverrides = {}) {
   let stdout = "";
   let stderr = "";
@@ -32,46 +67,54 @@ async function runOneShot(args: string[], overrides: StartOverrides = {}) {
   return { code, stdout, stderr };
 }
 
-test("composition root creates and validates all collaborators", () => {
-  const application = composeApplication(projectFile("config.json"), {
-    clock: new FixedClock(),
-    writeOut: () => {},
-    writeErr: () => {},
-  });
+test("composition root creates and validates all collaborators", async () => {
+  await withProjectConfigInConsoleMode(async (path) => {
+    const application = composeApplication(path, {
+      clock: new FixedClock(),
+      writeOut: () => {},
+      writeErr: () => {},
+    });
 
-  assert.equal(application.configuration.deviceId, "nesxpressed-device-0001");
-  assert.match(application.certificate.fingerprintSha256, /^[0-9A-F:]+$/);
-  assert.equal(typeof application.createProgram, "function");
+    assert.equal(application.configuration.deviceId, "nesxpressed-device-0001");
+    assert.match(application.certificate.fingerprintSha256, /^[0-9A-F:]+$/);
+    assert.equal(typeof application.createProgram, "function");
+  });
 });
 
 test("one-shot status produces the real JSON for a single execution", async () => {
-  const result = await runOneShot(["status"]);
+  await withProjectConfigInConsoleMode(async (path) => {
+    const result = await runOneShot(["status"], { configurationPath: path });
 
-  assert.equal(result.code, 0);
-  assert.equal(result.stderr, "");
-  assert.deepEqual(JSON.parse(result.stdout), {
-    timestamp: "2027-01-01T00:00:00.000Z",
-    event: "status",
-    state: "off",
-    waterMl: 750,
-    coffeeG: 200,
-    temperatureC: 20,
-    espressosBrewed: 0,
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(JSON.parse(result.stdout), {
+      timestamp: "2027-01-01T00:00:00.000Z",
+      event: "status",
+      state: "off",
+      waterMl: 750,
+      coffeeG: 200,
+      temperatureC: 20,
+      espressosBrewed: 0,
+    });
   });
 });
 
 test("one-shot brew completes the cycle and shows actual success", async () => {
-  const result = await runOneShot(["brew", "--beverage", "espresso"]);
-  const telemetry = JSON.parse(result.stdout) as Record<string, unknown>;
+  await withProjectConfigInConsoleMode(async (path) => {
+    const result = await runOneShot(["brew", "--beverage", "espresso"], {
+      configurationPath: path,
+    });
+    const telemetry = JSON.parse(result.stdout) as Record<string, unknown>;
 
-  assert.equal(result.code, 0);
-  assert.equal(result.stderr, "");
-  assert.equal(telemetry.event, "brew_completed");
-  assert.equal(telemetry.state, "ready");
-  assert.equal(telemetry.temperatureC, 93);
-  assert.equal(telemetry.waterMl, 720);
-  assert.equal(telemetry.coffeeG, 192);
-  assert.equal(telemetry.espressosBrewed, 1);
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, "");
+    assert.equal(telemetry.event, "brew_completed");
+    assert.equal(telemetry.state, "ready");
+    assert.equal(telemetry.temperatureC, 93);
+    assert.equal(telemetry.waterMl, 720);
+    assert.equal(telemetry.coffeeG, 192);
+    assert.equal(telemetry.espressosBrewed, 1);
+  });
 });
 
 test("help and version remain exit 0 through composition", async () => {
@@ -121,16 +164,22 @@ test("command help bypasses runtime composition without duplicate output", async
 });
 
 test("domain and parsing errors exit 1 without a stack", async () => {
-  const domain = await runOneShot(["refill-water", "--amount", "251"]);
-  const parsing = await runOneShot(["refill-water", "--amount", "0"]);
+  await withProjectConfigInConsoleMode(async (path) => {
+    const domain = await runOneShot(["refill-water", "--amount", "251"], {
+      configurationPath: path,
+    });
+    const parsing = await runOneShot(["refill-water", "--amount", "0"], {
+      configurationPath: path,
+    });
 
-  assert.equal(domain.code, 1);
-  assert.match(domain.stderr, /\[WATER_CAPACITY_EXCEEDED\]/);
-  assert.doesNotMatch(domain.stderr, /\n\s+at /);
-  assert.equal(domain.stdout, "");
-  assert.equal(parsing.code, 1);
-  assert.match(parsing.stderr, /invalid amount/);
-  assert.doesNotMatch(parsing.stderr, /\n\s+at /);
+    assert.equal(domain.code, 1);
+    assert.match(domain.stderr, /\[WATER_CAPACITY_EXCEEDED\]/);
+    assert.doesNotMatch(domain.stderr, /\n\s+at /);
+    assert.equal(domain.stdout, "");
+    assert.equal(parsing.code, 1);
+    assert.match(parsing.stderr, /invalid amount/);
+    assert.doesNotMatch(parsing.stderr, /\n\s+at /);
+  });
 });
 
 test("aws telemetry mode without an endpoint fails at startup", async () => {
@@ -259,73 +308,83 @@ test("a configuration error does not produce a stack", async () => {
 });
 
 test("two one-shot executions do not share persistence", async () => {
-  const first = await runOneShot(["brew", "--beverage", "espresso"]);
-  const second = await runOneShot(["status"]);
+  await withProjectConfigInConsoleMode(async (path) => {
+    const first = await runOneShot(["brew", "--beverage", "espresso"], {
+      configurationPath: path,
+    });
+    const second = await runOneShot(["status"], { configurationPath: path });
 
-  assert.equal(
-    (JSON.parse(first.stdout) as { espressosBrewed: number }).espressosBrewed,
-    1,
-  );
-  assert.equal(
-    (JSON.parse(second.stdout) as { espressosBrewed: number }).espressosBrewed,
-    0,
-  );
+    assert.equal(
+      (JSON.parse(first.stdout) as { espressosBrewed: number }).espressosBrewed,
+      1,
+    );
+    assert.equal(
+      (JSON.parse(second.stdout) as { espressosBrewed: number }).espressosBrewed,
+      0,
+    );
+  });
 });
 
 test("scripted input crosses the REPL with one machine and closes timers", async () => {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  let stdout = "";
-  let stderr = "";
-  const startup = startCli(["node", "nesxpressed"], {
-    clock: new FixedClock(),
-    input,
-    output,
-    writeOut: (text) => {
-      stdout += text;
-    },
-    writeErr: (text) => {
-      stderr += text;
-    },
-  });
-  input.end("power-on\nstatus\nexit\n");
-
-  const code = await startup;
-  assert.equal(code, 0);
-  assert.equal(stderr, "");
-  assert.match(stdout, /Interactive mode/);
-  const documents = stdout
-    .split("\n")
-    .filter((line) => line.startsWith("{"))
-    .map((line) => {
-      const document = JSON.parse(line) as { event: string; state: string };
-      return { event: document.event, state: document.state };
+  await withProjectConfigInConsoleMode(async (path) => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let stdout = "";
+    let stderr = "";
+    const startup = startCli(["node", "nesxpressed"], {
+      clock: new FixedClock(),
+      configurationPath: path,
+      input,
+      output,
+      writeOut: (text) => {
+        stdout += text;
+      },
+      writeErr: (text) => {
+        stderr += text;
+      },
     });
-  assert.deepEqual(documents, [
-    { event: "power_on", state: "heating" },
-    { event: "status", state: "heating" },
-  ]);
+    input.end("power-on\nstatus\nexit\n");
+
+    const code = await startup;
+    assert.equal(code, 0);
+    assert.equal(stderr, "");
+    assert.match(stdout, /Interactive mode/);
+    const documents = stdout
+      .split("\n")
+      .filter((line) => line.startsWith("{"))
+      .map((line) => {
+        const document = JSON.parse(line) as { event: string; state: string };
+        return { event: document.event, state: document.state };
+      });
+    assert.deepEqual(documents, [
+      { event: "power_on", state: "heating" },
+      { event: "status", state: "heating" },
+    ]);
+  });
 });
 
 test("EOF closes the REPL only after completing received lines", async () => {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  let stdout = "";
-  let stderr = "";
-  const startup = startCli(["node", "nesxpressed"], {
-    clock: new FixedClock(),
-    input,
-    output,
-    writeOut: (text) => {
-      stdout += text;
-    },
-    writeErr: (text) => {
-      stderr += text;
-    },
-  });
-  input.end("status\n");
+  await withProjectConfigInConsoleMode(async (path) => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let stdout = "";
+    let stderr = "";
+    const startup = startCli(["node", "nesxpressed"], {
+      clock: new FixedClock(),
+      configurationPath: path,
+      input,
+      output,
+      writeOut: (text) => {
+        stdout += text;
+      },
+      writeErr: (text) => {
+        stderr += text;
+      },
+    });
+    input.end("status\n");
 
-  assert.equal(await startup, 0);
-  assert.equal(stderr, "");
-  assert.match(stdout, /"event":"status"/);
+    assert.equal(await startup, 0);
+    assert.equal(stderr, "");
+    assert.match(stdout, /"event":"status"/);
+  });
 });

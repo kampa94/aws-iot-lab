@@ -1,10 +1,9 @@
 import { resolve } from "node:path";
 
-import type { Command } from "commander";
-
 import { CoffeeService } from "./application/coffee-service";
 import type { CertificateMetadata } from "./certificates/factory-certificate";
 import { loadFactoryCertificate } from "./certificates/factory-certificate";
+import type { Command } from "commander";
 import type { ProvisionHandler } from "./cli/program";
 import { createProgram, VERSION } from "./cli/program";
 import type { ApplicationConfiguration } from "./config/configuration";
@@ -19,8 +18,10 @@ import {
 import { CoffeeMachine } from "./domain/coffee-machine";
 import type { Clock } from "./clock";
 import { SystemClock } from "./clock";
+import { AwsIotDeviceShadow } from "./shadow/device-shadow";
 import { ConsoleTelemetryPublisher } from "./telemetry/console-publisher";
 import type { TelemetryPublisher } from "./telemetry/telemetry";
+import type { mqtt } from "aws-iot-device-sdk-v2";
 
 export interface CompositionDependencies {
   readonly clock?: Clock;
@@ -43,11 +44,16 @@ interface TelemetryPublisherWithClose extends TelemetryPublisher {
 }
 
 type AwsIotPublisherModule = typeof import("./telemetry/aws-iot-publisher");
+type AwsIotShadowModule = typeof import("./shadow/aws-shadow-client");
 type FleetProvisioningModule = typeof import("./provisioning/fleet-provisioning");
 
 /** Loads the SDK-backed adapters lazily: console mode never touches them. */
 function loadAwsIotPublisher(): AwsIotPublisherModule {
   return require("./telemetry/aws-iot-publisher") as AwsIotPublisherModule;
+}
+
+function loadAwsIotShadow(): AwsIotShadowModule {
+  return require("./shadow/aws-shadow-client") as AwsIotShadowModule;
 }
 
 function loadFleetProvisioning(): FleetProvisioningModule {
@@ -97,6 +103,7 @@ function createTelemetryPublisher(
   configuration: Readonly<ApplicationConfiguration>,
   writeOut: (text: string) => void,
   writeErr: (text: string) => void,
+  onConnected?: (connection: mqtt.MqttClientConnection) => void | Promise<void>,
 ): TelemetryPublisherWithClose {
   if (configuration.telemetry.mode === "aws") {
     const { AwsIotTelemetryPublisher } = loadAwsIotPublisher();
@@ -116,9 +123,30 @@ function createTelemetryPublisher(
       caPath: configuration.provisioning.rootCAPath,
       topicTemplate: configuration.telemetry.topic,
       writeErr,
+      ...(onConnected === undefined ? {} : { onConnected }),
     });
   }
   return new ConsoleTelemetryPublisher(writeOut);
+}
+
+/** Creates the device shadow only in `aws` mode; console has no twin. */
+function createDeviceShadow(
+  configuration: Readonly<ApplicationConfiguration>,
+  service: CoffeeService,
+  clock: Clock,
+  writeErr: (text: string) => void,
+): AwsIotDeviceShadow | undefined {
+  if (configuration.telemetry.mode !== "aws") {
+    return undefined;
+  }
+  const { createShadowClientPort } = loadAwsIotShadow();
+  return new AwsIotDeviceShadow({
+    thingName: configuration.deviceId,
+    service,
+    clock,
+    writeErr,
+    createClientPort: createShadowClientPort,
+  });
 }
 
 export function defaultConfigurationPath(): string {
@@ -148,8 +176,17 @@ export function composeApplication(
     clock,
   );
   const machine = new CoffeeMachine(configuration.machine);
-  const publisher = createTelemetryPublisher(configuration, writeOut, writeErr);
+  // The shadow attaches on the telemetry connection: the closure reads the
+  // variable after the synchronous composition below, never before connect.
+  let shadow: AwsIotDeviceShadow | undefined;
+  const publisher = createTelemetryPublisher(
+    configuration,
+    writeOut,
+    writeErr,
+    (connection) => shadow?.attach(connection),
+  );
   const service = new CoffeeService(machine, publisher, clock);
+  shadow = createDeviceShadow(configuration, service, clock, writeErr);
 
   return {
     configuration,
@@ -163,6 +200,7 @@ export function composeApplication(
         writeErr,
       }),
     close: async () => {
+      shadow?.close();
       await publisher.close?.();
     },
   };

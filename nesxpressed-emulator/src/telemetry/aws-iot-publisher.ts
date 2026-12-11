@@ -12,6 +12,8 @@ export interface MqttConnectionPort {
   disconnect(): Promise<void>;
   onConnectionLost(listener: () => void): void;
   onReconnected(listener: () => void): void;
+  /** Raw connection for co-located services (device shadow); fakes omit it. */
+  readonly mqttConnection?: mqtt.MqttClientConnection;
 }
 
 export interface AwsIotPublisherOptions {
@@ -22,6 +24,10 @@ export interface AwsIotPublisherOptions {
   readonly caPath: string;
   readonly topicTemplate: string;
   readonly writeErr?: (text: string) => void;
+  /** Notified with the raw connection once telemetry is connected. */
+  readonly onConnected?: (
+    connection: mqtt.MqttClientConnection,
+  ) => void | Promise<void>;
 }
 
 export type MqttConnectionFactory = (
@@ -74,6 +80,7 @@ function createMqttConnection(
         listener();
       });
     },
+    mqttConnection: connection,
   };
 }
 
@@ -189,6 +196,16 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
     try {
       await connection.connect();
       this.connected = true;
+      const rawConnection = connection.mqttConnection;
+      if (rawConnection !== undefined && this.options.onConnected !== undefined) {
+        try {
+          await this.options.onConnected(rawConnection);
+        } catch (error) {
+          this.warn(
+            `connected service failed: ${describe(error)}; telemetry continues.`,
+          );
+        }
+      }
     } catch (error) {
       this.warn(
         `connection failed: ${describe(error)}; telemetry will be dropped.`,
