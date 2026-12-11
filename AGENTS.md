@@ -14,6 +14,7 @@ Lingua: italiano per docs e commit discussi; codice inglese.
 - Provisioning: Fleet Provisioning by Claim. Cert claim condiviso (`certs/claim/`, gitignored) → `npm start -- provision --device-id <id>` → cert unico AWS in `certs/device/<id>/` (gitignored). Telemetria solo con cert per-dispositivo (fail-fast con hint).
 - Onboard gate: solo deviceId in tabella Postgres `onboard_list` (RDS `nexpressed-onboard`) completano il provisioning. Hook Lambda `nexpressed-onboard-hook` fail-closed: UPDATE pending→claimed RETURNING. Seed via `POST /onboard-list` con header `X-Admin-Key`. Reset re-provision: DELETE + re-POST.
 - Telemetria: MQTT QoS0 `devices/<id>/telemetry` → topic rule → DynamoDB `nexpressed-telemetry` → backend GET → frontend.
+- Comandi (digital twin): frontend → backend `PUT /devices/:id/shadow/desired` (guard admin) → classic shadow IoT Core → delta MQTT → emulatore applica (power/waterMl/coffeeG/brew one-shot) → reported aggiornato dal device.
 
 ## Regole AWS IoT imparate (verificate, non reinventare)
 1. Topic RegisterThing: `$aws/provisioning-templates/<t>/provision/json`, non `register/json` (fonte: SDK js v2 installato).
@@ -24,6 +25,10 @@ Lingua: italiano per docs e commit discussi; codice inglese.
 6. Pre-provisioning hook: IoT abbandona la Lambda dopo ~5s; il body rejected non trasporta reason custom (hint lato client).
 7. RDS Postgres 16: `rds.force_ssl=1` default → client pg richiede `ssl`.
 8. `aws_iot_provisioning_template.pre_provisioning_hook` ha bisogno della lambda permission PRIMA dell'update: usa source_arn costruito, non il reference (dipendenza circolare).
+9. SDK v3 `client-iot-data-plane` (3.1189.0): endpoint deve avere schema esplicito (`https://...`); hostname nudo → `TypeError: Invalid URL`. Il backend normalizza, l'env accetta entrambi.
+10. `aws-iot-device-sdk-v2` JS ESPORTE `iotshadow` (`IotShadowClientv2.newFromMqtt311`): classic shadow senza topic MQTT manuali, riusando la stessa connessione mTLS.
+11. La policy dentro il template fleet vale solo per cert NUOVI: ai device già provisionati serve una policy addendum attaccata via CLI (in account: `nexpressed-shadow-addendum`, variabili `iot:Connection.Thing.ThingName`).
+12. Node 25 + aws-crt: uscendo dal REPL con connessione MQTT viva, il processo completa tutto e poi stampa backtrace/abort nativo (teardown bug CRT, pre-esiste allo shadow). Il flusso funziona; non inseguire l'exit code.
 
 ## Vincoli e cautele
 - RDS pubblicamente accessibile (SG 0.0.0.0/0:5432): trade-off esercizio per backend locale. Password solo in Secrets Manager. In prod: SG per IP, bastion o VPC endpoint.

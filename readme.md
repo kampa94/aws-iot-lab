@@ -53,6 +53,13 @@ Ogni dispositivo ha un cert di default da fabbrica che poi viene sostituito.
 **Non e presentente un bastion in questo caso
 di test. Da implementare il prod**
 
+##### digital twin (classic shadow)
+- Policy per-dispositivo nel template fleet: Publish/Subscribe/Receive su `$aws/things/<thing>/shadow/*` con variabile `iot:Connection.Thing.ThingName`. La policy del template vale solo per cert nuovi: ai device già provisionati è attaccata via CLI la policy addendum `nexpressed-shadow-addendum` con gli stessi statement.
+- Backend: `GET /devices/:id/shadow` e `PUT /devices/:id/shadow/desired` (guard admin) su IoT data plane. Dep `@aws-sdk/client-iot-data-plane`, env `IOT_DATA_ENDPOINT`; senza endpoint l'API risponde 503 fail-closed come le API onboard senza `ADMIN_KEY`.
+- Desired whitelist: `power` (on/off), `waterMl` e `coffeeG` (target assoluti: la macchina rabbocca fino al target, non può drenare), `brew` (one-shot, consumato e azzerato dal device quando riesce).
+- Emulatore: `IotShadowClientv2` dell'SDK JS v2 sulla stessa connessione MQTT della telemetria; resync del desired all'avvio, delta applicati con gli stessi handler della CLI; il reported non viene ripubblicato se invariato (loop guard).
+- Frontend: pannello "Comandi macchina" che legge desired/reported e invia i campi compilati.
+
 ## Todo later (cose che mi vengono in mente)
 - implementazione cognito per managing utenti
 - caricamento backend su ec2
