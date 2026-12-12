@@ -136,17 +136,27 @@ function sameReported(
 /**
  * Classic-shadow digital twin: applies desired-state deltas to the machine
  * through the same CoffeeService handlers used by the CLI, then reports the
- * resulting snapshot. Publishing is skipped when the snapshot did not change,
- * so an unreachable desired target cannot loop between device and cloud.
+ * resulting snapshot. An unchanged snapshot is not republished, so an
+ * unreachable desired target cannot loop between device and cloud.
+ *
+ * `brew: true` is a one-shot command. Once the delta has been processed the
+ * flag is cleared from desired, including when the domain refuses it and the
+ * reported snapshot is unchanged. Local CLI and REPL mutations are observed
+ * on the service and reported the same way. The domain stays free of I/O.
  */
 export class AwsIotDeviceShadow {
   private readonly options: DeviceShadowOptions;
   private readonly lastReported: Array<object | undefined> = [];
   private stream: ShadowDeltaStream | undefined;
   private client: ShadowClientPort | undefined;
+  /** True while a cloud delta is applied, so the local observer does not double-publish. */
+  private applyingDelta = false;
 
   public constructor(options: DeviceShadowOptions) {
     this.options = options;
+    this.options.service.addStateListener(() => {
+      this.onLocalStateChanged();
+    });
   }
 
   /** Attaches to the live MQTT connection and resyncs with the cloud shadow. */
@@ -198,8 +208,8 @@ export class AwsIotDeviceShadow {
       const result = await this.client.getShadow({
         thingName: this.options.thingName,
       });
-      const brewed = this.apply(parseShadowDelta(result.state?.delta));
-      await this.publishReported(brewed);
+      const clearDesiredBrew = this.apply(parseShadowDelta(result.state?.delta));
+      await this.publishReported(clearDesiredBrew);
       return;
     } catch (error: unknown) {
       // A device never provisioned or without a shadow document yet.
@@ -209,11 +219,28 @@ export class AwsIotDeviceShadow {
   }
 
   private async onDelta(event: ShadowDeltaEvent): Promise<void> {
-    const brewed = this.apply(parseShadowDelta(event.state));
-    await this.publishReported(brewed);
+    const clearDesiredBrew = this.apply(parseShadowDelta(event.state));
+    await this.publishReported(clearDesiredBrew);
+  }
+
+  /** Publishes reported state after a CLI or REPL mutation. No-op during delta apply. */
+  private onLocalStateChanged(): void {
+    if (this.applyingDelta) {
+      return;
+    }
+    void this.publishReported(false);
   }
 
   private apply(delta: DesiredDelta): boolean {
+    this.applyingDelta = true;
+    try {
+      return this.applyDelta(delta);
+    } finally {
+      this.applyingDelta = false;
+    }
+  }
+
+  private applyDelta(delta: DesiredDelta): boolean {
     const snapshot = this.options.service.snapshot();
 
     if (delta.waterMl !== undefined) {
@@ -252,20 +279,22 @@ export class AwsIotDeviceShadow {
     }
 
     if (delta.brew === true) {
-      return this.call("brew", () => this.options.service.brew());
+      // Acknowledge the one-shot even when the domain refuses it. Leaving
+      // desired.brew true would replay the command on the next reconnect.
+      this.call("brew", () => this.options.service.brew());
+      return true;
     }
     return false;
   }
 
   /** Invokes a CoffeeService handler; a domain refusal is warned, not fatal. */
-  private call(operation: string, run: () => void): boolean {
+  private call(operation: string, run: () => void): void {
     try {
       run();
-      return true;
     } catch (error: unknown) {
       if (error instanceof DomainError) {
         this.warn(`desired ${operation} refused: ${error.message}`);
-        return false;
+        return;
       }
       throw error;
     }
@@ -278,24 +307,36 @@ export class AwsIotDeviceShadow {
     }
     const reported = reportedFromSnapshot(this.options.service.snapshot());
     const previous = this.lastReported[0];
-    if (sameReported(previous, reported)) {
+    const reportedChanged = !sameReported(previous, reported);
+    // The one-shot acknowledgement must still go out when the snapshot is
+    // unchanged. Republishing that same snapshot would not clear desired and
+    // is what lets an unreachable target loop, so it stays omitted.
+    if (!reportedChanged && !clearDesiredBrew) {
       return;
     }
-    this.lastReported[0] = reported;
+
+    const state: { desired?: object; reported?: object } = {};
+    if (clearDesiredBrew) {
+      state.desired = { brew: null };
+    }
+    if (reportedChanged) {
+      this.lastReported[0] = reported;
+      state.reported = {
+        ...reported,
+        updatedAt: this.options.clock.now().toISOString(),
+      };
+    }
+
     try {
       await client.updateShadow({
         thingName: this.options.thingName,
-        state: {
-          ...(clearDesiredBrew ? { desired: { brew: null } } : {}),
-          reported: {
-            ...reported,
-            updatedAt: this.options.clock.now().toISOString(),
-          },
-        },
+        state,
       });
     } catch (error: unknown) {
       this.warn(`shadow report failed: ${describe(error)}.`);
-      this.lastReported[0] = previous;
+      if (reportedChanged) {
+        this.lastReported[0] = previous;
+      }
     }
   }
 

@@ -29,6 +29,13 @@ export interface CliHandler {
 }
 
 /**
+ * Observer for local machine transitions. Adapters such as the device shadow
+ * subscribe so they can publish I/O without the domain knowing about it.
+ * `status` does not notify: it does not change the machine.
+ */
+export type MachineStateListener = () => void;
+
+/**
  * Application orchestration shared by the one-shot CLI and the REPL.
  * Handlers always publish the DTO for the state actually reached.
  */
@@ -36,6 +43,7 @@ export class CoffeeService implements CliHandler {
   private readonly machine: CoffeeMachine;
   private readonly publisher: TelemetryPublisher;
   private readonly clock: Clock;
+  private readonly stateListeners: MachineStateListener[] = [];
 
   public constructor(
     machine: CoffeeMachine,
@@ -47,6 +55,11 @@ export class CoffeeService implements CliHandler {
     this.clock = clock;
   }
 
+  /** Registers an observer invoked after a handler that may change the machine. */
+  public addStateListener(listener: MachineStateListener): void {
+    this.stateListeners.push(listener);
+  }
+
   public status(): void {
     this.publish("status");
   }
@@ -54,59 +67,69 @@ export class CoffeeService implements CliHandler {
   public powerOn(): void {
     this.machine.powerOn();
     this.publish("power_on");
+    this.notifyStateChanged();
   }
 
   public powerOff(): void {
     this.machine.powerOff();
     this.publish("power_off");
+    this.notifyStateChanged();
   }
 
   /**
    * Runs the whole cycle without real waits. Heating and recipe duration are
-   * converted into deterministic domain ticks.
+   * converted into deterministic domain ticks. A refusal after heating still
+   * notifies listeners: the machine may already have left its previous state.
    */
   public brew(_options?: BrewOptions): void {
-    const configuration = this.machine.configuration;
-    if (this.machine.snapshot().state === "off") {
-      this.machine.powerOn();
-    }
+    try {
+      const configuration = this.machine.configuration;
+      if (this.machine.snapshot().state === "off") {
+        this.machine.powerOn();
+      }
 
-    const beforeCycle = this.machine.snapshot();
-    if (beforeCycle.state === "heating") {
-      const temperatureDifference =
-        configuration.targetTemperatureC - beforeCycle.temperatureC;
-      const milliseconds =
-        Math.ceil(
-          (temperatureDifference / configuration.heatingRateCPerSecond) * 1000,
-        ) + 1;
-      this.machine.advance(milliseconds);
-    }
+      const beforeCycle = this.machine.snapshot();
+      if (beforeCycle.state === "heating") {
+        const temperatureDifference =
+          configuration.targetTemperatureC - beforeCycle.temperatureC;
+        const milliseconds =
+          Math.ceil(
+            (temperatureDifference / configuration.heatingRateCPerSecond) * 1000,
+          ) + 1;
+        this.machine.advance(milliseconds);
+      }
 
-    this.machine.brew();
-    this.machine.advance(configuration.recipe.durationMs);
-    const finalSnapshot = this.machine.snapshot();
-    if (finalSnapshot.state !== "ready") {
-      throw new DomainError(
-        "MACHINE_NOT_READY",
-        "Deterministic cycle did not complete brewing.",
-      );
+      this.machine.brew();
+      this.machine.advance(configuration.recipe.durationMs);
+      const finalSnapshot = this.machine.snapshot();
+      if (finalSnapshot.state !== "ready") {
+        throw new DomainError(
+          "MACHINE_NOT_READY",
+          "Deterministic cycle did not complete brewing.",
+        );
+      }
+      this.publish("brew_completed");
+    } finally {
+      this.notifyStateChanged();
     }
-    this.publish("brew_completed");
   }
 
   public refillWater(options: RefillOptions): void {
     this.machine.refillWater(options.amount);
     this.publish("water_refilled");
+    this.notifyStateChanged();
   }
 
   public refillCoffee(options: RefillOptions): void {
     this.machine.refillCoffee(options.amount);
     this.publish("coffee_refilled");
+    this.notifyStateChanged();
   }
 
   /** Tick used by the interactive adapter timer. */
   public advance(milliseconds: number): void {
     this.machine.advance(milliseconds);
+    this.notifyStateChanged();
   }
 
   /** Snapshot used by the device shadow to build the reported state. */
@@ -117,6 +140,12 @@ export class CoffeeService implements CliHandler {
   /** Publication used by the interactive adapter timer. */
   public publishPeriodicTelemetry(): void {
     this.publish("periodic");
+  }
+
+  private notifyStateChanged(): void {
+    for (const listener of this.stateListeners) {
+      listener();
+    }
   }
 
   private publish(event: TelemetryEvent): void {

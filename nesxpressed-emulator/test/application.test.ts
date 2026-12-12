@@ -150,6 +150,44 @@ test("service and machine share only the machine immutable configuration", () =>
   assert.equal(publisher.publications[0]?.waterMl, 70);
 });
 
+test("state listeners observe local mutations, ticks, and refused brews", () => {
+  const { service } = createService();
+  let calls = 0;
+  service.addStateListener(() => {
+    calls += 1;
+  });
+
+  service.status();
+  service.publishPeriodicTelemetry();
+  assert.equal(calls, 0);
+
+  service.powerOn();
+  service.powerOn();
+  service.powerOff();
+  service.refillWater({ amount: 1 });
+  service.refillCoffee({ amount: 1 });
+  service.advance(1000);
+  assert.equal(calls, 6);
+
+  service.brew();
+  assert.equal(calls, 7);
+  assert.equal(service.snapshot().espressosBrewed, 1);
+
+  const empty = createService(machineConfiguration({ initialWaterMl: 0 }));
+  let refused = 0;
+  empty.service.addStateListener(() => {
+    refused += 1;
+  });
+  assert.throws(
+    () => empty.service.brew(),
+    (error: unknown) => error instanceof DomainError,
+  );
+  assert.equal(refused, 1);
+  assert.equal(empty.service.snapshot().state, "ready");
+  assert.equal(empty.service.snapshot().espressosBrewed, 0);
+  assert.equal(empty.publisher.publications.length, 0);
+});
+
 test("console adapter serializes exactly one JSON document per line", () => {
   let output = "";
   const publisher = new ConsoleTelemetryPublisher((text) => {
