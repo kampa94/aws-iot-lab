@@ -69,3 +69,8 @@ Refactor completo: Vue 3 + vue-router (hash mode) con shell dashboard — sideba
 - load balancer/asg
 - deploy frontend in aws
 - action git
+- gestire sicurezza RDS
+- gestire casi di error scrittura Dynamo
+- gestire onboarding con transaction (se fallisce ob rollback di tutto)
+- flusso revoca cert device a backend
+- rimuovere path harcoded
