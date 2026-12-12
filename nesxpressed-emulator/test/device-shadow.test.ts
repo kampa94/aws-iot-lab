@@ -3,7 +3,12 @@ import { test } from "node:test";
 
 import { CoffeeService } from "../src/application/coffee-service";
 import type { Clock } from "../src/clock";
-import { CoffeeMachine } from "../src/domain/coffee-machine";
+import {
+  CoffeeMachine,
+  type MachineConfiguration,
+  type MachineSnapshot,
+} from "../src/domain/coffee-machine";
+import { DomainError } from "../src/domain/errors";
 import {
   AwsIotDeviceShadow,
   type DesiredDelta,
@@ -15,7 +20,6 @@ import {
   type ShadowGetResult,
 } from "../src/shadow/device-shadow";
 import type { Telemetry, TelemetryPublisher } from "../src/telemetry/telemetry";
-import type { MachineSnapshot } from "../src/domain/coffee-machine";
 import type { mqtt } from "aws-iot-device-sdk-v2";
 
 const machineConfiguration = {
@@ -134,8 +138,10 @@ async function flush(): Promise<void> {
   }
 }
 
-function createHarness(): ShadowHarness {
-  const machine = new CoffeeMachine(machineConfiguration);
+function createHarness(
+  configuration: MachineConfiguration = machineConfiguration,
+): ShadowHarness {
+  const machine = new CoffeeMachine(configuration);
   const publisher = new RecordingPublisher();
   const service = new CoffeeService(machine, publisher, new FakeClock());
   const port = new FakeShadowClientPort();
@@ -160,6 +166,14 @@ function lastUpdate(
     throw new Error("expected at least one shadow update");
   }
   return update.state as Record<string, unknown>;
+}
+
+function reportedOf(port: FakeShadowClientPort): Record<string, unknown> {
+  const reported = lastUpdate(port).reported;
+  if (typeof reported !== "object" || reported === null) {
+    throw new Error("expected the last shadow update to include reported");
+  }
+  return reported as Record<string, unknown>;
 }
 
 test("parseShadowDelta picks whitelisted fields and ignores the rest", () => {
@@ -260,6 +274,7 @@ test("a brew delta consumes the one-shot flag and clears it", async () => {
   await flush();
 
   assert.equal(harness.service.snapshot().espressosBrewed, 1);
+  assert.equal(harness.port.updates.length, 2);
   const update = lastUpdate(harness.port) as {
     desired: Record<string, unknown>;
     reported: Record<string, unknown>;
@@ -267,6 +282,192 @@ test("a brew delta consumes the one-shot flag and clears it", async () => {
   assert.deepEqual(update.desired, { brew: null });
   assert.equal(update.reported.state, "ready");
   assert.equal(update.reported.espressosBrewed, 1);
+});
+
+test("a refused brew delta still clears desired.brew when the snapshot changes", async () => {
+  const harness = createHarness({
+    ...machineConfiguration,
+    initialWaterMl: 0,
+  });
+  harness.shadow.attach(CONNECTION);
+  await flush();
+
+  harness.port.deltaStream?.emit({ state: { brew: true } });
+  await flush();
+
+  assert.equal(harness.service.snapshot().state, "ready");
+  assert.equal(harness.service.snapshot().espressosBrewed, 0);
+  assert.ok(
+    harness.errors.some((text) => text.includes("brew refused")),
+    `expected a refusal warning, got: ${JSON.stringify(harness.errors)}`,
+  );
+  assert.equal(harness.port.updates.length, 2);
+  const update = lastUpdate(harness.port) as {
+    desired: Record<string, unknown>;
+    reported: Record<string, unknown>;
+  };
+  assert.deepEqual(update.desired, { brew: null });
+  assert.equal(update.reported.state, "ready");
+  assert.equal(update.reported.espressosBrewed, 0);
+
+  await flush();
+  assert.equal(harness.port.updates.length, 2);
+});
+
+test("a refused brew delta clears desired.brew when the snapshot is unchanged", async () => {
+  const harness = createHarness({
+    ...machineConfiguration,
+    initialWaterMl: 30,
+    initialCoffeeG: 8,
+  });
+  harness.shadow.attach(CONNECTION);
+  await flush();
+
+  harness.port.deltaStream?.emit({ state: { brew: true } });
+  await flush();
+  assert.equal(harness.service.snapshot().espressosBrewed, 1);
+  assert.equal(harness.service.snapshot().waterMl, 0);
+  const afterSuccess = harness.port.updates.length;
+
+  harness.port.deltaStream?.emit({ state: { brew: true } });
+  await flush();
+
+  assert.equal(harness.service.snapshot().espressosBrewed, 1);
+  assert.equal(harness.service.snapshot().waterMl, 0);
+  assert.ok(
+    harness.errors.some((text) => text.includes("brew refused")),
+    `expected a refusal warning, got: ${JSON.stringify(harness.errors)}`,
+  );
+  assert.equal(harness.port.updates.length, afterSuccess + 1);
+  assert.deepEqual(lastUpdate(harness.port), { desired: { brew: null } });
+
+  await flush();
+  assert.equal(harness.port.updates.length, afterSuccess + 1);
+});
+
+test("startup resync clears a pending brew the domain refuses", async () => {
+  const harness = createHarness({
+    ...machineConfiguration,
+    initialWaterMl: 0,
+  });
+  harness.port.getShadowResult = {
+    state: { delta: { brew: true } },
+  };
+  harness.shadow.attach(CONNECTION);
+  await flush();
+
+  assert.equal(harness.service.snapshot().state, "ready");
+  assert.equal(harness.service.snapshot().espressosBrewed, 0);
+  assert.ok(
+    harness.errors.some((text) => text.includes("brew refused")),
+  );
+  assert.equal(harness.port.updates.length, 1);
+  const update = lastUpdate(harness.port) as {
+    desired: Record<string, unknown>;
+    reported: Record<string, unknown>;
+  };
+  assert.deepEqual(update.desired, { brew: null });
+  assert.equal(update.reported.state, "ready");
+});
+
+test("local commands publish reported state and skip unchanged snapshots", async () => {
+  const harness = createHarness();
+  harness.shadow.attach(CONNECTION);
+  await flush();
+
+  harness.service.powerOn();
+  await flush();
+  let reported = reportedOf(harness.port);
+  assert.equal(reported.state, "heating");
+  assert.equal(reported.temperatureC, 20);
+  assert.equal("desired" in lastUpdate(harness.port), false);
+
+  harness.service.refillWater({ amount: 10 });
+  await flush();
+  assert.equal(reportedOf(harness.port).waterMl, 760);
+
+  harness.service.refillCoffee({ amount: 5 });
+  await flush();
+  assert.equal(reportedOf(harness.port).coffeeG, 205);
+
+  harness.service.brew();
+  await flush();
+  reported = reportedOf(harness.port);
+  assert.equal(reported.state, "ready");
+  assert.equal(reported.espressosBrewed, 1);
+  assert.equal(reported.waterMl, 730);
+  assert.equal(reported.coffeeG, 197);
+  assert.equal("desired" in lastUpdate(harness.port), false);
+
+  harness.service.powerOff();
+  await flush();
+  assert.equal(reportedOf(harness.port).state, "off");
+  assert.equal(reportedOf(harness.port).temperatureC, 20);
+
+  const updates = harness.port.updates.length;
+  harness.service.powerOff();
+  harness.service.status();
+  harness.service.advance(1000);
+  await flush();
+  assert.equal(harness.port.updates.length, updates);
+
+  harness.service.powerOn();
+  await flush();
+  harness.service.advance(1000);
+  await flush();
+  reported = reportedOf(harness.port);
+  assert.equal(reported.state, "heating");
+  assert.equal(reported.temperatureC, 30);
+});
+
+test("a refused local brew reports the state reached and skips an unchanged one", async () => {
+  const changed = createHarness({
+    ...machineConfiguration,
+    initialWaterMl: 0,
+  });
+  changed.shadow.attach(CONNECTION);
+  await flush();
+
+  assert.throws(
+    () => changed.service.brew(),
+    (error: unknown) => error instanceof DomainError,
+  );
+  await flush();
+
+  assert.equal(changed.service.snapshot().state, "ready");
+  assert.equal(changed.service.snapshot().espressosBrewed, 0);
+  const reported = reportedOf(changed.port);
+  assert.equal(reported.state, "ready");
+  assert.equal(reported.espressosBrewed, 0);
+  assert.equal("desired" in lastUpdate(changed.port), false);
+
+  const unchanged = createHarness({
+    ...machineConfiguration,
+    initialWaterMl: 30,
+    initialCoffeeG: 8,
+  });
+  unchanged.shadow.attach(CONNECTION);
+  await flush();
+  unchanged.service.brew();
+  await flush();
+  const updates = unchanged.port.updates.length;
+
+  assert.throws(() => unchanged.service.brew());
+  await flush();
+  assert.equal(unchanged.service.snapshot().waterMl, 0);
+  assert.equal(unchanged.port.updates.length, updates);
+});
+
+test("local commands before attach are reported by the startup resync", async () => {
+  const harness = createHarness();
+  harness.service.powerOn();
+  assert.equal(harness.port.updates.length, 0);
+
+  harness.shadow.attach(CONNECTION);
+  await flush();
+
+  assert.equal(reportedOf(harness.port).state, "heating");
+  assert.equal(harness.port.updates.length, 1);
 });
 
 test("a refused delta warns and skips a duplicate report", async () => {
