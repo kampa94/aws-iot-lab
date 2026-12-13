@@ -74,3 +74,4 @@ Refactor completo: Vue 3 + vue-router (hash mode) con shell dashboard — sideba
 - gestire onboarding con transaction (se fallisce ob rollback di tutto)
 - flusso revoca cert device a backend
 - rimuovere path harcoded
+- definire flussso generazione documentazione (swagger, change log ecc)
