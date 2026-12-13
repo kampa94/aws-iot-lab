@@ -2,6 +2,7 @@ import {DynamicModule, Module} from "@nestjs/common";
 
 import type {BackendConfiguration} from "./config/configuration";
 import {AuthModule} from "./auth/auth.module";
+import {DevicesModule} from "./devices/devices.module";
 import {DynamoModule} from "./dynamo/dynamo.module";
 import {HealthModule} from "./health/health.module";
 import {OnboardModule} from "./onboard/onboard.module";
@@ -19,6 +20,7 @@ export class AppModule {
                 HealthModule,
                 OnboardModule.forRoot(configuration),
                 ShadowModule.forRoot(configuration),
+                DevicesModule,
                 TelemetryModule,
             ],
         };
