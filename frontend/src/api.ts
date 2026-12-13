@@ -56,6 +56,16 @@ export interface OnboardListResponse {
   readonly items: readonly OnboardRow[];
 }
 
+/** Provisioned device returned by the admin device list. */
+export interface DeviceSummary {
+  readonly deviceId: string;
+  readonly thingTypeName?: string | null;
+}
+
+export interface DevicesResult {
+  readonly items: readonly DeviceSummary[];
+}
+
 /** Desired-state fields accepted by the backend shadow API. */
 export interface DesiredInput {
   readonly power?: "on" | "off";
@@ -219,6 +229,14 @@ export function getOnboardList(
   adminKey: string,
 ): Promise<ApiResult<OnboardListResponse>> {
   return request<OnboardListResponse>("/api/onboard-list", {
+    headers: adminHeaders(adminKey),
+  });
+}
+
+export function getDevices(
+  adminKey: string,
+): Promise<ApiResult<DevicesResult>> {
+  return request<DevicesResult>("/api/devices", {
     headers: adminHeaders(adminKey),
   });
 }

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import {computed, onMounted, ref} from "vue";
+import {computed, onMounted, ref, watch} from "vue";
 
 import ErrorBanner from "../components/ErrorBanner.vue";
 import {
     getAggregate,
+    getDevices,
     getLatest,
     type AggregateMetric,
     type ApiError,
+    type DeviceSummary,
     type TelemetryBucket,
     type TelemetryItem,
 } from "../api";
@@ -17,9 +19,83 @@ import {
     formatTimestamp,
     toDateTimeLocalValue,
 } from "../formatting";
+import {useAdminKey} from "../composables/useAdminKey";
 import {useDevice} from "../composables/useDevice";
 
-const {deviceId} = useDevice();
+const {adminKey, hasKey} = useAdminKey();
+const {deviceId, select} = useDevice();
+
+type DeviceListState =
+    | {readonly kind: "idle"}
+    | {readonly kind: "loading"}
+    | {readonly kind: "ready"; readonly devices: readonly DeviceSummary[]}
+    | {readonly kind: "empty"}
+    | {readonly kind: "error"; readonly error: ApiError};
+
+const deviceListState = ref<DeviceListState>({kind: "idle"});
+
+async function loadDevices(): Promise<void> {
+    if (deviceListState.value.kind === "loading") {
+        return;
+    }
+    const key = adminKey.value.trim();
+    if (key.length === 0) {
+        deviceListState.value = {kind: "idle"};
+        return;
+    }
+    deviceListState.value = {kind: "loading"};
+    const result = await getDevices(key);
+    if (!result.ok) {
+        deviceListState.value = {kind: "error", error: result.error};
+        return;
+    }
+    deviceListState.value =
+        result.data.items.length === 0
+            ? {kind: "empty"}
+            : {kind: "ready", devices: result.data.items};
+}
+
+const devices = computed(() =>
+    deviceListState.value.kind === "ready" ? deviceListState.value.devices : [],
+);
+
+const showDeviceSelect = computed(() => deviceListState.value.kind === "ready");
+
+const deviceHint = computed(() => {
+    switch (deviceListState.value.kind) {
+        case "loading":
+            return "Caricamento dispositivi…";
+        case "ready":
+            return "Seleziona un dispositivo o inserisci il device ID a mano.";
+        case "empty":
+            return "Nessun dispositivo provisionato. Inserire il device ID a mano.";
+        case "error":
+            return "Lista dispositivi non disponibile: inserire il device ID a mano.";
+        default:
+            return "Imposta la chiave admin in Admin per scegliere il dispositivo da una lista.";
+    }
+});
+
+function deviceLabel(device: DeviceSummary): string {
+    return device.thingTypeName === undefined || device.thingTypeName === null
+        ? device.deviceId
+        : `${device.deviceId} — ${device.thingTypeName}`;
+}
+
+function onDeviceSelect(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    if (value.length > 0) {
+        select(value);
+    }
+}
+
+watch(hasKey, (present) => {
+    if (present) {
+        void loadDevices();
+    } else {
+        deviceListState.value = {kind: "idle"};
+    }
+});
 
 type LoadState<T> =
     | {readonly kind: "idle"}
@@ -201,6 +277,9 @@ const aggregateRows = computed(() => {
 });
 
 onMounted(() => {
+    if (hasKey.value) {
+        void loadDevices();
+    }
     void refresh();
 });
 </script>
@@ -209,17 +288,38 @@ onMounted(() => {
     <form class="view" novalidate @submit.prevent="refresh">
         <section class="card query-panel" aria-label="Filtri telemetria">
             <div class="controls query-controls">
-                <label class="field field--device" for="device-id">
-                    <span>Device ID</span>
+                <div class="field field--device">
+                    <label for="device-id">Device ID</label>
+                    <select
+                        v-if="showDeviceSelect"
+                        id="device-select"
+                        :value="deviceId"
+                        aria-label="Dispositivi provisionati"
+                        @change="onDeviceSelect"
+                    >
+                        <option value="">Seleziona un dispositivo…</option>
+                        <option v-for="device in devices" :key="device.deviceId" :value="device.deviceId">
+                            {{ deviceLabel(device) }}
+                        </option>
+                    </select>
                     <input
                         id="device-id"
                         v-model.trim="deviceId"
-                        placeholder="es. nesxpressed-device-0001"
+                        :placeholder="showDeviceSelect ? '…oppure inserisci un device ID' : 'es. nesxpressed-device-0001'"
                         required
                         spellcheck="false"
                         autocomplete="off"
                     />
-                </label>
+                    <p class="field-hint" aria-live="polite">{{ deviceHint }}</p>
+                    <button
+                        v-if="deviceListState.kind === 'error'"
+                        type="button"
+                        class="secondary-button"
+                        @click="loadDevices()"
+                    >
+                        Ricarica lista
+                    </button>
+                </div>
                 <label class="field" for="from">
                     <span>Da</span>
                     <input id="from" v-model="fromInput" type="datetime-local" required />
