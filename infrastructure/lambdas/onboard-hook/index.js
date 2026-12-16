@@ -18,8 +18,12 @@
  * The device may provision only when onboard_list holds a row with
  * device_id = ThingName and status = 'pending'. The single UPDATE flips
  * the row to 'claimed', so concurrent requests cannot double-claim.
- * Everything else (missing parameter, missing secret, DB error) fails
- * closed with allowProvisioning: false.
+ * When the onboard_list row carries a non-null owner (Cognito sub), the
+ * same transaction upserts device_ownership, so the machine belongs to
+ * that user as soon as the provisioning completes.
+ * Everything else (missing parameter, missing secret, DB error, failed
+ * ownership write) fails closed with allowProvisioning: false: the
+ * transaction rolls back and the row stays 'pending'.
  */
 
 const { SecretsManagerClient, GetSecretValueCommand } = require("@aws-sdk/client-secrets-manager");
@@ -49,8 +53,9 @@ async function loadSecret() {
 }
 
 /**
- * Atomically claims a pending onboard_list row. Returns true only when
- * exactly one pending row existed for the device id.
+ * Atomically claims a pending onboard_list row and records the owner.
+ * Returns true only when exactly one pending row existed for the device id
+ * and the whole transaction committed.
  */
 async function claimDevice(deviceId) {
   const secret = await loadSecret();
@@ -67,14 +72,37 @@ async function claimDevice(deviceId) {
   });
   try {
     await client.connect();
-    const result = await client.query(
-      "UPDATE onboard_list " +
-        "SET status = 'claimed', claimed_at = now() " +
-        "WHERE device_id = $1 AND status = 'pending' " +
-        "RETURNING device_id",
-      [deviceId],
-    );
-    return result.rowCount === 1;
+    await client.query("BEGIN");
+    try {
+      const result = await client.query(
+        "UPDATE onboard_list " +
+          "SET status = 'claimed', claimed_at = now() " +
+          "WHERE device_id = $1 AND status = 'pending' " +
+          "RETURNING device_id, owner",
+        [deviceId],
+      );
+      if (result.rowCount !== 1) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      const owner = result.rows[0].owner;
+      if (owner !== null && owner !== undefined) {
+        // Upsert: a re-provisioned machine keeps one ownership row.
+        await client.query(
+          "INSERT INTO device_ownership (device_id, user_sub) " +
+            "VALUES ($1, $2) " +
+            "ON CONFLICT (device_id) DO UPDATE " +
+            "SET user_sub = EXCLUDED.user_sub, updated_at = now()",
+          [deviceId, owner],
+        );
+      }
+      await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      // Ownership write failed: undo the claim, the row stays 'pending'.
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    }
   } finally {
     await client.end();
   }

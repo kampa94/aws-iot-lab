@@ -44,6 +44,7 @@ Il mio ipotetico cliente vuole queste funzionalità:
 |---|---|---|
 | 1 | Telemetria: emulatore, invio, salvataggio e consultazione | [Sprint 1](/mds/sprint01.md) |
 | 2 | Onboarding, digital twin e console frontend | [Sprint 2](/mds/sprint02.md) |
+| 3 | Gestione utenze: Cognito, ruoli admin/user, ownership macchine | [Sprint 3](/mds/sprint03.md) |
 
 ## Decisioni tecniche
 

@@ -5,9 +5,12 @@
 # it on first startup (migration in backend/src/lib/onboard.ts,
 # ONBOARD_TABLE_SQL, guarded by CREATE TABLE IF NOT EXISTS). Do not create it
 # by hand: a partially defined table would not be repaired by IF NOT EXISTS.
-# Final schema for reference: device_id TEXT PRIMARY KEY, status TEXT NOT NULL
-# DEFAULT 'pending' CHECK (status IN ('pending','claimed')),
+# Final schema for reference: device_id TEXT PRIMARY KEY, owner TEXT,
+# status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','claimed')),
 # created_at TIMESTAMPTZ NOT NULL DEFAULT now(), claimed_at TIMESTAMPTZ.
+# Second table created by the same bootstrap: device_ownership(device_id TEXT
+# PRIMARY KEY, user_sub TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT
+# now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()).
 # A device is admitted by inserting a pending row through the admin API or:
 #   INSERT INTO onboard_list (device_id) VALUES ('my-device-id');
 #

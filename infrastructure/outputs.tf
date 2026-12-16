@@ -29,3 +29,18 @@ output "onboard_db_secret_arn" {
   description = "Secrets Manager secret with the onboard DB credentials (username, password, host, port, dbname)"
   value       = aws_secretsmanager_secret.onboard_db.arn
 }
+
+output "cognito_user_pool_id" {
+  description = "Cognito user pool id for the console users"
+  value       = aws_cognito_user_pool.users.id
+}
+
+output "cognito_client_id" {
+  description = "Cognito app client id used by the backend proxy for InitiateAuth"
+  value       = aws_cognito_user_pool_client.console.id
+}
+
+output "cognito_admin_password_secret_arn" {
+  description = "Secrets Manager secret with the seeded admin credentials (username, password)"
+  value       = aws_secretsmanager_secret.cognito_admin.arn
+}

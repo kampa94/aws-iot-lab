@@ -15,3 +15,9 @@ variable "telemetry_ttl_days" {
   type        = number
   default     = 30
 }
+
+variable "cognito_admin_email" {
+  description = "Email of the seeded admin user in the Cognito user pool"
+  type        = string
+  default     = "admin@nexpressed.local"
+}
