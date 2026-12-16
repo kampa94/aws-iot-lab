@@ -4,7 +4,7 @@
 - [ ] Bastion host per l'ambiente di produzione
 - [ ] Messa in sicurezza di RDS
 - [ ] Flusso di revoca dei certificati dei device lato backend
-- [ ] Cognito per la gestione utenti
+- [x] Cognito per la gestione utenti (sprint 3: gruppi admins/users, ownership macchine)
 
 **Affidabilità e qualità del codice**
 - [ ] Gestione degli errori di scrittura su DynamoDB

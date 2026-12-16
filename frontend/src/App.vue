@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref} from "vue";
-import {RouterLink, RouterView} from "vue-router";
+import {RouterLink, RouterView, useRouter} from "vue-router";
 
 import StatusPill from "./components/StatusPill.vue";
 import {getHealth} from "./api";
-import {useAdminKey} from "./composables/useAdminKey";
 import {useDevice} from "./composables/useDevice";
+import {useSession} from "./composables/useSession";
 import {useTheme} from "./composables/useTheme";
 
+const router = useRouter();
 const {theme, toggle} = useTheme();
-const {hasKey} = useAdminKey();
+const {session, clearSession} = useSession();
 const {deviceId} = useDevice();
 
 const NAV_ITEMS = [
@@ -26,9 +27,19 @@ const healthLabel = ref("Verifica servizio…");
 const healthTitle = ref<string | undefined>(undefined);
 let healthTimer: ReturnType<typeof setInterval> | undefined;
 
-const adminLabel = computed(() =>
-    hasKey.value ? "Sessione admin attiva" : "Nessuna chiave admin",
-);
+const sessionLabel = computed(() => {
+    const current = session.value;
+    if (current === null) {
+        return null;
+    }
+    const groups = current.user.groups.join(", ");
+    return groups.length === 0 ? current.user.email : `${current.user.email} — ${groups}`;
+});
+
+function logout(): void {
+    clearSession();
+    void router.push("/login");
+}
 
 async function pollHealth(): Promise<void> {
     healthState.value = "loading";
@@ -91,11 +102,6 @@ onBeforeUnmount(() => {
                     @click="closeSidebar"
                 >
                     {{ item.label }}
-                    <span
-                        v-if="item.to === '/admin' && hasKey"
-                        class="sidebar-key-dot"
-                        aria-hidden="true"
-                    ></span>
                 </RouterLink>
             </nav>
             <p class="sidebar-foot">
@@ -116,7 +122,10 @@ onBeforeUnmount(() => {
             </button>
             <p class="topbar-title">Macchine caffè connesse</p>
             <div class="topbar-status">
-                <span class="topbar-admin" :title="adminLabel">{{ adminLabel }}</span>
+                <template v-if="sessionLabel !== null">
+                    <span class="topbar-admin">{{ sessionLabel }}</span>
+                    <button type="button" class="secondary-button" @click="logout">Esci</button>
+                </template>
                 <StatusPill
                     :state="healthState"
                     :label="healthLabel"

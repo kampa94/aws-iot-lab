@@ -10,11 +10,9 @@ import {
     type ShadowView,
 } from "../api";
 import {formatNumber, formatTimestamp} from "../formatting";
-import {useAdminKey} from "../composables/useAdminKey";
 import {useDevice} from "../composables/useDevice";
 
 const {deviceId} = useDevice();
-const {adminKey, hasKey} = useAdminKey();
 
 type LoadState =
     | {readonly kind: "idle"}
@@ -48,10 +46,6 @@ const REPORTED_LABELS: Readonly<Record<string, string>> = {
     espressosBrewed: "Espressi",
     updatedAt: "Aggiornato",
 };
-
-const adminNotice = computed(() =>
-    hasKey.value ? null : "Inserire la chiave admin nella vista Admin.",
-);
 
 function showNotice(message: string, alert: boolean): void {
     notice.value = message;
@@ -119,15 +113,11 @@ async function loadShadow(): Promise<void> {
         showNotice("Inserire un device ID nella vista Dispositivo.", true);
         return;
     }
-    if (!hasKey.value) {
-        showNotice("Inserire la chiave admin nella vista Admin.", true);
-        return;
-    }
 
     notice.value = null;
     loading.value = true;
     shadowState.value = {kind: "loading"};
-    const result = await getShadow(adminKey.value.trim(), device);
+    const result = await getShadow(device);
     shadowState.value = result.ok
         ? {kind: "ready", view: result.data}
         : {kind: "error", error: result.error};
@@ -186,10 +176,6 @@ async function applyDesired(): Promise<void> {
         showNotice("Inserire un device ID nella vista Dispositivo.", true);
         return;
     }
-    if (!hasKey.value) {
-        showNotice("Inserire la chiave admin nella vista Admin.", true);
-        return;
-    }
     const resolution = resolveDesired();
     if (!resolution.ok) {
         showNotice(resolution.message, true);
@@ -198,7 +184,7 @@ async function applyDesired(): Promise<void> {
 
     notice.value = null;
     applying.value = true;
-    const result = await setDesiredState(adminKey.value.trim(), device, resolution.desired);
+    const result = await setDesiredState(device, resolution.desired);
     applying.value = false;
     if (!result.ok) {
         shadowState.value = {kind: "error", error: result.error};
@@ -220,11 +206,8 @@ async function applyDesired(): Promise<void> {
                 <div>
                     <h2 id="commands-title">Comandi macchina</h2>
                     <p class="section-note">Digital twin: desired state per il device selezionato.</p>
-                    <p class="section-note">La chiave admin si imposta nella vista Admin.</p>
                 </div>
             </div>
-
-            <p v-if="adminNotice !== null" class="section-note" role="status">{{ adminNotice }}</p>
 
             <div class="controls onboard-controls">
                 <label class="field field--device" for="command-device">

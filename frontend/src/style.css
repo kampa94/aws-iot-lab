@@ -202,13 +202,6 @@ button[aria-disabled="true"] {
   background: var(--color-primary);
 }
 
-.sidebar-key-dot {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: var(--color-warning-text);
-}
-
 .sidebar-foot {
   margin: auto 0 0;
   padding-top: 1rem;
@@ -259,6 +252,10 @@ button[aria-disabled="true"] {
 .view {
   display: grid;
   gap: 1.25rem;
+}
+
+.login-card {
+  max-width: 30rem;
 }
 
 .eyebrow {
@@ -372,16 +369,6 @@ h2 {
 
 .onboard-controls:last-of-type {
   margin-bottom: 1.25rem;
-}
-
-.key-controls {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.key-controls input {
-  min-width: 0;
-  flex: 1;
 }
 
 /* Status and feedback */

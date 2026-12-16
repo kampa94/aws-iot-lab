@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onMounted, ref, watch} from "vue";
+import {computed, onMounted, ref} from "vue";
 
 import ErrorBanner from "../components/ErrorBanner.vue";
 import {
@@ -19,10 +19,8 @@ import {
     formatTimestamp,
     toDateTimeLocalValue,
 } from "../formatting";
-import {useAdminKey} from "../composables/useAdminKey";
 import {useDevice} from "../composables/useDevice";
 
-const {adminKey, hasKey} = useAdminKey();
 const {deviceId, select} = useDevice();
 
 type DeviceListState =
@@ -38,13 +36,8 @@ async function loadDevices(): Promise<void> {
     if (deviceListState.value.kind === "loading") {
         return;
     }
-    const key = adminKey.value.trim();
-    if (key.length === 0) {
-        deviceListState.value = {kind: "idle"};
-        return;
-    }
     deviceListState.value = {kind: "loading"};
-    const result = await getDevices(key);
+    const result = await getDevices();
     if (!result.ok) {
         deviceListState.value = {kind: "error", error: result.error};
         return;
@@ -68,11 +61,11 @@ const deviceHint = computed(() => {
         case "ready":
             return "Seleziona un dispositivo o inserisci il device ID a mano.";
         case "empty":
-            return "Nessun dispositivo provisionato. Inserire il device ID a mano.";
+            return "Nessuna macchina assegnata al tuo account.";
         case "error":
             return "Lista dispositivi non disponibile: inserire il device ID a mano.";
         default:
-            return "Imposta la chiave admin in Admin per scegliere il dispositivo da una lista.";
+            return "La lista dispositivi si carica all'apertura della pagina.";
     }
 });
 
@@ -88,14 +81,6 @@ function onDeviceSelect(event: Event): void {
         select(value);
     }
 }
-
-watch(hasKey, (present) => {
-    if (present) {
-        void loadDevices();
-    } else {
-        deviceListState.value = {kind: "idle"};
-    }
-});
 
 type LoadState<T> =
     | {readonly kind: "idle"}
@@ -277,9 +262,7 @@ const aggregateRows = computed(() => {
 });
 
 onMounted(() => {
-    if (hasKey.value) {
-        void loadDevices();
-    }
+    void loadDevices();
     void refresh();
 });
 </script>

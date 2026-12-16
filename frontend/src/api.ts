@@ -1,3 +1,5 @@
+import {useSession, type Session} from "./composables/useSession";
+
 export interface HealthResponse {
   readonly status: string;
 }
@@ -92,6 +94,10 @@ export const NETWORK_ERROR_MESSAGE =
 export const REQUEST_TIMEOUT_MESSAGE = "Tempo scaduto (10 s).";
 export const TELEMETRY_LIMIT = 100;
 
+const INVALID_RESPONSE_MESSAGE =
+  "Risposta del backend di autenticazione non valida.";
+const AUTH_PATH_PREFIX = "/api/auth/";
+
 const REQUEST_TIMEOUT_MS = 10_000;
 
 export type ApiResult<T> =
@@ -121,9 +127,123 @@ interface RequestOptions {
   readonly body?: unknown;
 }
 
+const { session, setSession, clearSession } = useSession();
+
+/** Authorization header from the in-memory session; empty when logged out. */
+function authHeaders(): Record<string, string> {
+  const current = session.value;
+  if (current === null) {
+    return {};
+  }
+  return { Authorization: `Bearer ${current.tokens.idToken}` };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function readString(
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = record[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/**
+ * Parses a `{user, tokens}` login/refresh body. `fallbackRefreshToken`
+ * covers refresh responses that omit a new refresh token.
+ */
+function parseSessionBody(
+  body: unknown,
+  fallbackRefreshToken?: string,
+): Session | null {
+  if (!isRecord(body)) {
+    return null;
+  }
+  const userField = body["user"];
+  const tokensField = body["tokens"];
+  if (!isRecord(userField) || !isRecord(tokensField)) {
+    return null;
+  }
+  const email = readString(userField, "email");
+  const groupsRaw = userField["groups"];
+  if (email === undefined || !Array.isArray(groupsRaw)) {
+    return null;
+  }
+  const groups: string[] = [];
+  for (const group of groupsRaw) {
+    if (typeof group !== "string") {
+      return null;
+    }
+    groups.push(group);
+  }
+  const idToken = readString(tokensField, "idToken");
+  const accessToken = readString(tokensField, "accessToken");
+  const refreshToken =
+    readString(tokensField, "refreshToken") ?? fallbackRefreshToken;
+  if (idToken === undefined || accessToken === undefined || refreshToken === undefined) {
+    return null;
+  }
+  return {
+    user: { email, groups },
+    tokens: { idToken, accessToken, refreshToken },
+  };
+}
+
+let refreshInFlight: Promise<boolean> | null = null;
+
+/** Single-flight refresh: parallel 401s share one POST /auth/refresh. */
+function tryRefreshSession(): Promise<boolean> {
+  if (refreshInFlight === null) {
+    refreshInFlight = refreshSession().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+async function refreshSession(): Promise<boolean> {
+  const current = session.value;
+  if (current === null) {
+    return false;
+  }
+  const result = await performRequest<unknown>(
+    "/api/auth/refresh",
+    { method: "POST", body: { refreshToken: current.tokens.refreshToken } },
+    false,
+  );
+  const parsed =
+    result.ok
+      ? parseSessionBody(result.data, current.tokens.refreshToken)
+      : null;
+  if (parsed === null) {
+    await expireSession();
+    return false;
+  }
+  setSession(parsed);
+  return true;
+}
+
+async function expireSession(): Promise<void> {
+  clearSession();
+  const routerModule = await import("./router");
+  if (routerModule.router.currentRoute.value.name !== "login") {
+    await routerModule.router.push("/login");
+  }
+}
+
 async function request<T>(
   path: string,
   options: RequestOptions = {},
+): Promise<ApiResult<T>> {
+  return performRequest<T>(path, options, true);
+}
+
+async function performRequest<T>(
+  path: string,
+  options: RequestOptions,
+  allowRefreshRetry: boolean,
 ): Promise<ApiResult<T>> {
   const controller = new AbortController();
   const timeout = setTimeout(() => {
@@ -152,6 +272,20 @@ async function request<T>(
 
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
+      if (
+        response.status === 401 &&
+        allowRefreshRetry &&
+        !path.startsWith(AUTH_PATH_PREFIX)
+      ) {
+        const retryHeaders = await refreshedHeaders(options.headers);
+        if (retryHeaders !== null) {
+          return performRequest<T>(
+            path,
+            { ...options, headers: retryHeaders },
+            false,
+          );
+        }
+      }
       return {
         ok: false,
         error: {
@@ -178,6 +312,83 @@ async function request<T>(
   }
 }
 
+/** Refreshes the session once; returns fresh headers or null on failure. */
+async function refreshedHeaders(
+  headers: Readonly<Record<string, string>> | undefined,
+): Promise<Record<string, string> | null> {
+  if (headers === undefined || !("Authorization" in headers)) {
+    return null;
+  }
+  const refreshed = await tryRefreshSession();
+  if (!refreshed) {
+    return null;
+  }
+  return { ...headers, ...authHeaders() };
+}
+
+export interface NewPasswordChallenge {
+  readonly email: string;
+  readonly session: string;
+}
+
+export type LoginOutcome =
+  | { readonly kind: "authenticated"; readonly session: Session }
+  | { readonly kind: "new-password-required"; readonly challenge: NewPasswordChallenge }
+  | { readonly kind: "error"; readonly error: ApiError };
+
+function invalidLoginOutcome(): LoginOutcome {
+  return { kind: "error", error: { status: 0, message: INVALID_RESPONSE_MESSAGE } };
+}
+
+export async function login(
+  email: string,
+  password: string,
+): Promise<LoginOutcome> {
+  const result = await request<unknown>("/api/auth/login", {
+    method: "POST",
+    body: { email, password },
+  });
+  if (!result.ok) {
+    return { kind: "error", error: result.error };
+  }
+  const body = result.data;
+  if (isRecord(body) && body["challenge"] === "NEW_PASSWORD_REQUIRED") {
+    const challengeEmail = readString(body, "email");
+    const challengeSession = readString(body, "session");
+    if (challengeEmail === undefined || challengeSession === undefined) {
+      return invalidLoginOutcome();
+    }
+    return {
+      kind: "new-password-required",
+      challenge: { email: challengeEmail, session: challengeSession },
+    };
+  }
+  const parsed = parseSessionBody(body);
+  if (parsed === null) {
+    return invalidLoginOutcome();
+  }
+  return { kind: "authenticated", session: parsed };
+}
+
+export async function completeNewPassword(
+  email: string,
+  challengeSession: string,
+  newPassword: string,
+): Promise<ApiResult<Session>> {
+  const result = await request<unknown>("/api/auth/new-password", {
+    method: "POST",
+    body: { email, session: challengeSession, newPassword },
+  });
+  if (!result.ok) {
+    return { ok: false, error: result.error };
+  }
+  const parsed = parseSessionBody(result.data);
+  if (parsed === null) {
+    return { ok: false, error: { status: 0, message: INVALID_RESPONSE_MESSAGE } };
+  }
+  return { ok: true, data: parsed };
+}
+
 function devicePath(deviceId: string): string {
   return `/api/devices/${encodeURIComponent(deviceId)}`;
 }
@@ -187,7 +398,9 @@ export function getHealth(): Promise<ApiResult<HealthResponse>> {
 }
 
 export function getLatest(deviceId: string): Promise<ApiResult<TelemetryItem>> {
-  return request<TelemetryItem>(`${devicePath(deviceId)}/latest`);
+  return request<TelemetryItem>(`${devicePath(deviceId)}/latest`, {
+    headers: authHeaders(),
+  });
 }
 
 export function getTelemetry(
@@ -200,7 +413,9 @@ export function getTelemetry(
     to,
     limit: String(TELEMETRY_LIMIT),
   });
-  return request<TelemetryResponse>(`${devicePath(deviceId)}/telemetry?${query}`);
+  return request<TelemetryResponse>(`${devicePath(deviceId)}/telemetry?${query}`, {
+    headers: authHeaders(),
+  });
 }
 
 export function getAggregate(
@@ -212,6 +427,7 @@ export function getAggregate(
   const query = new URLSearchParams({ from, to, bucket: String(bucket) });
   return request<AggregateResponse>(
     `${devicePath(deviceId)}/telemetry/aggregate?${query}`,
+    { headers: authHeaders() },
   );
 }
 
@@ -221,64 +437,50 @@ export function isValidDeviceId(deviceId: string): boolean {
   return ONBOARD_DEVICE_ID_PATTERN.test(deviceId);
 }
 
-function adminHeaders(adminKey: string): Record<string, string> {
-  return { "X-Admin-Key": adminKey };
-}
-
-export function getOnboardList(
-  adminKey: string,
-): Promise<ApiResult<OnboardListResponse>> {
+export function getOnboardList(): Promise<ApiResult<OnboardListResponse>> {
   return request<OnboardListResponse>("/api/onboard-list", {
-    headers: adminHeaders(adminKey),
+    headers: authHeaders(),
   });
 }
 
-export function getDevices(
-  adminKey: string,
-): Promise<ApiResult<DevicesResult>> {
+export function getDevices(): Promise<ApiResult<DevicesResult>> {
   return request<DevicesResult>("/api/devices", {
-    headers: adminHeaders(adminKey),
+    headers: authHeaders(),
   });
 }
 
 export function addOnboardDevice(
-  adminKey: string,
   deviceId: string,
 ): Promise<ApiResult<OnboardRow>> {
   return request<OnboardRow>("/api/onboard-list", {
     method: "POST",
-    headers: adminHeaders(adminKey),
+    headers: authHeaders(),
     body: { deviceId },
   });
 }
 
 export function deleteOnboardDevice(
-  adminKey: string,
   deviceId: string,
 ): Promise<ApiResult<undefined>> {
   return request<undefined>(
     `/api/onboard-list/${encodeURIComponent(deviceId)}`,
-    { method: "DELETE", headers: adminHeaders(adminKey) },
+    { method: "DELETE", headers: authHeaders() },
   );
 }
 
-export function getShadow(
-  adminKey: string,
-  deviceId: string,
-): Promise<ApiResult<ShadowView>> {
+export function getShadow(deviceId: string): Promise<ApiResult<ShadowView>> {
   return request<ShadowView>(`${devicePath(deviceId)}/shadow`, {
-    headers: adminHeaders(adminKey),
+    headers: authHeaders(),
   });
 }
 
 export function setDesiredState(
-  adminKey: string,
   deviceId: string,
   desired: DesiredInput,
 ): Promise<ApiResult<ShadowView>> {
   return request<ShadowView>(`${devicePath(deviceId)}/shadow/desired`, {
     method: "PUT",
-    headers: adminHeaders(adminKey),
+    headers: authHeaders(),
     body: desired,
   });
 }

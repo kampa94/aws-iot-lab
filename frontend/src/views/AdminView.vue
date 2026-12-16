@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref} from "vue";
+import {computed, onMounted, ref} from "vue";
 import {useRouter} from "vue-router";
 
 import ErrorBanner from "../components/ErrorBanner.vue";
@@ -12,12 +12,18 @@ import {
     type OnboardRow,
 } from "../api";
 import {formatTimestamp} from "../formatting";
-import {useAdminKey} from "../composables/useAdminKey";
 import {useDevice} from "../composables/useDevice";
+import {useSession} from "../composables/useSession";
 
-const {adminKey, setKey, hasKey} = useAdminKey();
+const {user} = useSession();
 const {select} = useDevice();
 const router = useRouter();
+
+/** Onboard management is restricted to the admins group. */
+const isAdmin = computed(() => {
+    const current = user.value;
+    return current !== null && current.groups.includes("admins");
+});
 
 type ListState =
     | {readonly kind: "idle"}
@@ -31,7 +37,6 @@ const adding = ref(false);
 const deleting = ref(false);
 const notice = ref<string | null>(null);
 const noticeAlert = ref(false);
-const showKey = ref(false);
 const newDeviceId = ref("");
 
 function busy(): boolean {
@@ -47,15 +52,10 @@ async function loadList(successNotice?: string): Promise<void> {
     if (busy()) {
         return;
     }
-    const key = adminKey.value.trim();
-    if (key.length === 0) {
-        showNotice("Inserire la chiave admin.", true);
-        return;
-    }
     notice.value = null;
     loading.value = true;
     listState.value = {kind: "loading"};
-    const result = await getOnboardList(key);
+    const result = await getOnboardList();
     listState.value = result.ok
         ? {kind: "ready", rows: result.data.items}
         : {kind: "error", error: result.error};
@@ -69,11 +69,6 @@ async function addDevice(): Promise<void> {
     if (busy()) {
         return;
     }
-    const key = adminKey.value.trim();
-    if (key.length === 0) {
-        showNotice("Inserire la chiave admin.", true);
-        return;
-    }
     const deviceId = newDeviceId.value.trim();
     if (!isValidDeviceId(deviceId)) {
         showNotice(
@@ -85,7 +80,7 @@ async function addDevice(): Promise<void> {
 
     notice.value = null;
     adding.value = true;
-    const result = await addOnboardDevice(key, deviceId);
+    const result = await addOnboardDevice(deviceId);
     adding.value = false;
     if (!result.ok) {
         listState.value = {kind: "error", error: result.error};
@@ -99,18 +94,13 @@ async function removeDevice(deviceId: string): Promise<void> {
     if (busy()) {
         return;
     }
-    const key = adminKey.value.trim();
-    if (key.length === 0) {
-        showNotice("Inserire la chiave admin.", true);
-        return;
-    }
     if (!window.confirm(`Rimuovere ${deviceId} dalla onboard list?`)) {
         return;
     }
 
     notice.value = null;
     deleting.value = true;
-    const result = await deleteOnboardDevice(key, deviceId);
+    const result = await deleteOnboardDevice(deviceId);
     deleting.value = false;
     if (!result.ok && result.error.status !== 404) {
         listState.value = {kind: "error", error: result.error};
@@ -123,48 +113,35 @@ function useForTelemetry(deviceId: string): void {
     select(deviceId);
     void router.push("/");
 }
+
+onMounted(() => {
+    if (isAdmin.value) {
+        void loadList();
+    }
+});
 </script>
 
 <template>
     <div class="view">
-        <section class="card" aria-labelledby="admin-title">
+        <section v-if="!isAdmin" class="card" aria-labelledby="admin-title">
+            <div class="section-heading">
+                <div>
+                    <h2 id="admin-title">Onboard list</h2>
+                    <p class="section-note">Area riservata agli amministratori.</p>
+                </div>
+            </div>
+            <p class="empty-state">
+                Questo account non appartiene al gruppo admins: la gestione della onboard list non è disponibile.
+            </p>
+        </section>
+
+        <section v-else class="card" aria-labelledby="admin-title">
             <div class="section-heading">
                 <div>
                     <h2 id="admin-title">Onboard list</h2>
                     <p class="section-note">Dispositivi ammessi al provisioning.</p>
                     <p class="section-note">Le azioni modificano la tabella onboard del backend.</p>
                 </div>
-            </div>
-
-            <div class="controls onboard-controls">
-                <div class="field">
-                    <label for="admin-key">Chiave admin</label>
-                    <div class="key-controls">
-                        <input
-                            id="admin-key"
-                            :type="showKey ? 'text' : 'password'"
-                            :value="adminKey"
-                            autocomplete="off"
-                            spellcheck="false"
-                            placeholder="X-Admin-Key"
-                            aria-describedby="admin-key-hint"
-                            @input="setKey(($event.target as HTMLInputElement).value)"
-                        />
-                        <button
-                            type="button"
-                            class="secondary-button"
-                            :aria-pressed="showKey"
-                            :aria-label="showKey ? 'Nascondi chiave admin' : 'Mostra chiave admin'"
-                            @click="showKey = !showKey"
-                        >
-                            {{ showKey ? "Nascondi" : "Mostra" }}
-                        </button>
-                    </div>
-                    <p id="admin-key-hint" class="field-hint">La chiave resta in memoria, non viene salvata.</p>
-                </div>
-                <button type="button" class="secondary-button" :aria-disabled="busy()" @click="loadList()">
-                    {{ loading ? "Caricamento…" : "Carica" }}
-                </button>
             </div>
 
             <form class="controls onboard-controls" novalidate @submit.prevent="addDevice">
@@ -189,7 +166,7 @@ function useForTelemetry(deviceId: string): void {
 
             <div aria-live="polite" aria-atomic="true">
                 <p v-if="listState.kind === 'idle'" class="empty-state">
-                    {{ hasKey ? "Premere Carica per leggere la lista." : "Inserire la chiave admin e premere Carica." }}
+                    La lista si carica all'apertura della pagina.
                 </p>
                 <p v-else-if="listState.kind === 'loading'" class="empty-state">Caricamento…</p>
                 <ErrorBanner
@@ -199,7 +176,7 @@ function useForTelemetry(deviceId: string): void {
                     @retry="loadList()"
                 />
                 <p v-else-if="listState.rows.length === 0" class="empty-state">
-                    Lista onboard vuota: aggiungere un device con la chiave admin.
+                    Lista onboard vuota: aggiungere un device.
                 </p>
                 <div v-else class="table-wrapper" tabindex="0" role="region" aria-label="Tabella onboard, scorrevole orizzontalmente">
                     <table class="data-table">
