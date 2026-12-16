@@ -1,11 +1,12 @@
 import {Body, Controller, Get, Param, Put, UseGuards} from "@nestjs/common";
 
-import {AdminKeyGuard} from "../auth/admin-key.guard";
+import {JwtAuthGuard} from "../auth/jwt-auth.guard";
+import {DeviceOwnershipGuard} from "../ownership/ownership.guard";
 import type {ShadowView} from "./shadow-data.client";
 import {ShadowService} from "./shadow.service";
 
 @Controller("devices")
-@UseGuards(AdminKeyGuard)
+@UseGuards(JwtAuthGuard, DeviceOwnershipGuard)
 export class ShadowController {
     public constructor(private readonly shadow: ShadowService) {
     }

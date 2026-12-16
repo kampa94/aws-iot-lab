@@ -5,8 +5,8 @@ import {DevicesController} from "./devices.controller";
 import {DevicesService} from "./devices.service";
 
 /**
- * BACKEND_CONFIGURATION comes from the global DynamoModule and
- * AdminKeyGuard from the global AuthModule.
+ * JwtAuthGuard and OwnershipService come from the global AuthModule
+ * and OwnershipModule.
  */
 @Module({
     controllers: [DevicesController],

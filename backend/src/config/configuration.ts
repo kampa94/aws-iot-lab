@@ -4,11 +4,21 @@ export const DEFAULT_PORT = 3000;
 
 export const BACKEND_CONFIGURATION = Symbol("BACKEND_CONFIGURATION");
 
+export interface CognitoConfiguration {
+    readonly userPoolId: string;
+    readonly clientId: string;
+}
+
 export interface BackendConfiguration {
     readonly region: string;
     readonly telemetryTable: string;
     readonly port: number;
-    readonly adminKey?: string;
+    /**
+     * Required at startup (fail-fast in loadBackendConfiguration); optional
+     * here only so guards and services can answer 503 when constructed
+     * without it, mirroring the other optional integrations.
+     */
+    readonly cognito?: CognitoConfiguration;
     readonly onboardSecretArn?: string;
     readonly iotDataEndpoint?: string;
 }
@@ -42,13 +52,28 @@ function nonEmptyEnvironmentValue(
 
 function optionalNonEmptyEnvironmentValue(
     environment: NodeJS.ProcessEnv,
-    name: "ADMIN_KEY" | "ONBOARD_DB_SECRET_ARN" | "IOT_DATA_ENDPOINT",
+    name: "ONBOARD_DB_SECRET_ARN" | "IOT_DATA_ENDPOINT",
 ): string | undefined {
     const configured = environment[name];
     if (configured === undefined) {
         return undefined;
     }
     const value = configured.trim();
+    if (value.length === 0) {
+        throw new ConfigurationError(
+            `Invalid configuration: field "${name}" must be a non-empty string.`,
+        );
+    }
+    return value;
+}
+
+/** Cognito settings are mandatory: a missing or blank value blocks startup. */
+function requiredNonEmptyEnvironmentValue(
+    environment: NodeJS.ProcessEnv,
+    name: "COGNITO_USER_POOL_ID" | "COGNITO_CLIENT_ID",
+): string {
+    const configured = environment[name];
+    const value = configured === undefined ? "" : configured.trim();
     if (value.length === 0) {
         throw new ConfigurationError(
             `Invalid configuration: field "${name}" must be a non-empty string.`,
@@ -92,7 +117,14 @@ function portFromEnvironment(environment: NodeJS.ProcessEnv): number {
 export function loadBackendConfiguration(
     environment: NodeJS.ProcessEnv = process.env,
 ): Readonly<BackendConfiguration> {
-    const adminKey = optionalNonEmptyEnvironmentValue(environment, "ADMIN_KEY");
+    const cognitoUserPoolId = requiredNonEmptyEnvironmentValue(
+        environment,
+        "COGNITO_USER_POOL_ID",
+    );
+    const cognitoClientId = requiredNonEmptyEnvironmentValue(
+        environment,
+        "COGNITO_CLIENT_ID",
+    );
     const onboardSecretArn = optionalNonEmptyEnvironmentValue(
         environment,
         "ONBOARD_DB_SECRET_ARN",
@@ -109,7 +141,10 @@ export function loadBackendConfiguration(
             DEFAULT_TELEMETRY_TABLE,
         ),
         port: portFromEnvironment(environment),
-        ...(adminKey === undefined ? {} : {adminKey}),
+        cognito: Object.freeze({
+            userPoolId: cognitoUserPoolId,
+            clientId: cognitoClientId,
+        }),
         ...(onboardSecretArn === undefined ? {} : {onboardSecretArn}),
         ...(iotDataEndpoint === undefined ? {} : {iotDataEndpoint}),
     });

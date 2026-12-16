@@ -2,10 +2,12 @@ import {DynamicModule, Module} from "@nestjs/common";
 
 import type {BackendConfiguration} from "./config/configuration";
 import {AuthModule} from "./auth/auth.module";
+import {PgModule} from "./db/pg-pool.module";
 import {DevicesModule} from "./devices/devices.module";
 import {DynamoModule} from "./dynamo/dynamo.module";
 import {HealthModule} from "./health/health.module";
 import {OnboardModule} from "./onboard/onboard.module";
+import {OwnershipModule} from "./ownership/ownership.module";
 import {ShadowModule} from "./shadow/shadow.module";
 import {TelemetryModule} from "./telemetry/telemetry.module";
 
@@ -17,8 +19,10 @@ export class AppModule {
             imports: [
                 DynamoModule.forRoot(configuration),
                 AuthModule,
+                PgModule,
+                OwnershipModule,
                 HealthModule,
-                OnboardModule.forRoot(configuration),
+                OnboardModule,
                 ShadowModule.forRoot(configuration),
                 DevicesModule,
                 TelemetryModule,

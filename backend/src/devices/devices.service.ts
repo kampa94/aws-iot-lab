@@ -1,5 +1,7 @@
 import {Inject, Injectable, ServiceUnavailableException,} from "@nestjs/common";
 
+import type {AuthUser} from "../auth/request-user";
+import {OwnershipService} from "../ownership/ownership.service";
 import {
     type DeviceSummaryEntry,
     type DevicesClient,
@@ -15,10 +17,15 @@ export interface DeviceList {
 export class DevicesService {
     public constructor(
         @Inject(DEVICES_CLIENT) private readonly devices: DevicesClient,
+        private readonly ownership: OwnershipService,
     ) {
     }
 
-    public async list(): Promise<DeviceList> {
+    /**
+     * Admins see every device; users only the devices with a
+     * device_ownership row whose user_sub matches their Cognito sub.
+     */
+    public async list(user: AuthUser): Promise<DeviceList> {
         let entries: DeviceSummaryEntry[];
         try {
             entries = await this.devices.list();
@@ -27,6 +34,10 @@ export class DevicesService {
                 throw new ServiceUnavailableException(error.message);
             }
             throw error;
+        }
+        if (!user.groups.includes("admins")) {
+            const owned = new Set(await this.ownership.listOwnedDevices(user.sub));
+            entries = entries.filter((entry) => owned.has(entry.deviceId));
         }
         const items = [...entries].sort(
             (left, right) =>

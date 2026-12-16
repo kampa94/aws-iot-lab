@@ -11,8 +11,16 @@ export class OnboardService {
     ) {
     }
 
-    public async create(deviceIdValue: unknown): Promise<OnboardRow> {
-        return this.store.insert(this.parse(deviceIdValue));
+    /**
+     * ownerSub is the Cognito sub of the owner: the controller resolves
+     * it from the owner email before inserting, so the provisioning hook
+     * can copy it into device_ownership.
+     */
+    public async create(
+        deviceIdValue: unknown,
+        ownerSub: string | null,
+    ): Promise<OnboardRow> {
+        return this.store.insert(this.parse(deviceIdValue), ownerSub);
     }
 
     public async list(): Promise<{ items: OnboardRow[] }> {

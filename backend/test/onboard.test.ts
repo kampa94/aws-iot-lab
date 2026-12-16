@@ -11,9 +11,12 @@ import {
     UnauthorizedException,
 } from "@nestjs/common";
 
-import type {BackendConfiguration} from "../src/config/configuration";
+import {JwtAuthGuard, type JwtVerifierLike,} from "../src/auth/jwt-auth.guard";
+import type {AuthUser} from "../src/auth/request-user";
+import type {BackendConfiguration, CognitoConfiguration,} from "../src/config/configuration";
 import {
     isUniqueViolation,
+    ONBOARD_OWNER_COLUMN_SQL,
     ONBOARD_TABLE_SQL,
     type OnboardDbRow,
     type OnboardRow,
@@ -22,23 +25,28 @@ import {
     parseOnboardSecret,
     toOnboardRow,
 } from "../src/lib/onboard";
-import {ValidationError} from "../src/lib/validate";
-import {AdminKeyGuard} from "../src/auth/admin-key.guard";
 import {OnboardService} from "../src/onboard/onboard.service";
 import type {OnboardStore} from "../src/onboard/onboard-store";
+import {PgOnboardStore} from "../src/onboard/pg-onboard-store";
 import {
-    PgOnboardStore,
+    PgPoolService,
     type PgPoolLike,
     type PgQueryResultLike,
-} from "../src/onboard/pg-onboard-store";
+} from "../src/db/pg-pool.service";
+import {ValidationError} from "../src/lib/validate";
 
 Logger.overrideLogger(false);
+
+const cognito: CognitoConfiguration = Object.freeze({
+    userPoolId: "eu-west-1_TEST",
+    clientId: "test-client",
+});
 
 const baseConfiguration: BackendConfiguration = Object.freeze({
     region: "eu-west-1",
     telemetryTable: "nexpressed-telemetry",
     port: 3000,
-    adminKey: "test-admin-key",
+    cognito,
     onboardSecretArn:
         "arn:aws:secretsmanager:eu-west-1:000000000000:secret:onboard-db",
 });
@@ -60,9 +68,12 @@ const secret: OnboardSecret = {
 const createdAt = new Date("2026-12-11T10:00:00.000Z");
 const claimedAt = new Date("2026-12-11T11:00:00.000Z");
 
+const ownerSub = "9d0c0f16-8e9a-4f2d-a1b2-c3d4e5f60718";
+
 const pendingRow: OnboardRow = {
     deviceId: "device-001",
     status: "pending",
+    owner: null,
     createdAt: "2026-12-11T10:00:00.000Z",
     claimedAt: null,
 };
@@ -90,6 +101,7 @@ test("toOnboardRow maps snake_case database rows to ISO strings", () => {
     const pending: OnboardDbRow = {
         device_id: "device-001",
         status: "pending",
+        owner: null,
         created_at: createdAt,
         claimed_at: null,
     };
@@ -97,12 +109,14 @@ test("toOnboardRow maps snake_case database rows to ISO strings", () => {
     const claimed: OnboardDbRow = {
         device_id: "device-002",
         status: "claimed",
+        owner: ownerSub,
         created_at: createdAt,
         claimed_at: claimedAt,
     };
     assert.deepEqual(toOnboardRow(claimed), {
         deviceId: "device-002",
         status: "claimed",
+        owner: ownerSub,
         createdAt: "2026-12-11T10:00:00.000Z",
         claimedAt: "2026-12-11T11:00:00.000Z",
     });
@@ -157,35 +171,73 @@ test("isUniqueViolation detects only SQLSTATE 23505", () => {
     assert.equal(isUniqueViolation("23505"), false);
 });
 
-function guardContext(header: string | undefined): ExecutionContext {
-    const request = {
-        header: () => header,
-    };
+interface JwtRequest {
+    headers: {authorization?: string};
+    user?: AuthUser;
+}
+
+function jwtContext(authorization: string | undefined): ExecutionContext {
+    const request: JwtRequest = {headers: {}};
+    if (authorization !== undefined) {
+        request.headers.authorization = authorization;
+    }
     const context = {
         switchToHttp: () => ({getRequest: () => request}),
     };
     return context as unknown as ExecutionContext;
 }
 
-test("AdminKeyGuard answers 503 without ADMIN_KEY and 401 on wrong key", () => {
-    const disabled = new AdminKeyGuard(disabledConfiguration);
-    assert.throws(
-        () => disabled.canActivate(guardContext("anything")),
+/** Replaces the aws-jwt-verify verifier with a scripted one. */
+class FakeJwtAuthGuard extends JwtAuthGuard {
+    public constructor(
+        configuration: BackendConfiguration,
+        private readonly behavior: (idToken: string) => Promise<unknown>,
+    ) {
+        super(configuration);
+    }
+
+    protected override createVerifier(): JwtVerifierLike {
+        return {verify: (idToken) => this.behavior(idToken)};
+    }
+}
+
+test("JwtAuthGuard answers 503 without Cognito config and 401 on a bad token", async () => {
+    const disabled = new FakeJwtAuthGuard(
+        disabledConfiguration,
+        async () => ({}),
+    );
+    await assert.rejects(
+        () => disabled.canActivate(jwtContext("Bearer any")),
         (error: unknown) =>
             error instanceof ServiceUnavailableException
-            && /ADMIN_KEY/.test(error.message),
+            && /COGNITO/.test(error.message),
     );
 
-    const guard = new AdminKeyGuard(baseConfiguration);
-    assert.throws(
-        () => guard.canActivate(guardContext(undefined)),
+    const guard = new FakeJwtAuthGuard(
+        baseConfiguration,
+        async (idToken: string) => {
+            if (idToken !== "good-token") {
+                throw new Error("verification failed");
+            }
+            return {sub: ownerSub};
+        },
+    );
+    await assert.rejects(
+        () => guard.canActivate(jwtContext(undefined)),
         UnauthorizedException,
     );
-    assert.throws(
-        () => guard.canActivate(guardContext("wrong-key")),
+    await assert.rejects(
+        () => guard.canActivate(jwtContext("not-a-bearer-token")),
         UnauthorizedException,
     );
-    assert.equal(guard.canActivate(guardContext("test-admin-key")), true);
+    await assert.rejects(
+        () => guard.canActivate(jwtContext("Bearer bad-token")),
+        UnauthorizedException,
+    );
+    assert.equal(
+        await guard.canActivate(jwtContext(`Bearer good-token`)),
+        true,
+    );
 });
 
 function stubStore(overrides: Partial<OnboardStore>): OnboardStore {
@@ -200,14 +252,22 @@ function stubStore(overrides: Partial<OnboardStore>): OnboardStore {
 test("OnboardService validates deviceId and maps it to 400", async () => {
     const service = new OnboardService(
         stubStore({
-            insert: async (deviceId: string) => ({...pendingRow, deviceId}),
+            insert: async (deviceId: string, owner: string | null) =>
+                ({...pendingRow, deviceId, owner}),
         }),
     );
     for (const invalid of [undefined, 42, "", "a/b", "x".repeat(129)]) {
-        await assert.rejects(() => service.create(invalid), BadRequestException);
+        await assert.rejects(
+            () => service.create(invalid, null),
+            BadRequestException,
+        );
         await assert.rejects(() => service.remove(invalid), BadRequestException);
     }
-    assert.deepEqual(await service.create("device-001"), pendingRow);
+    assert.deepEqual(await service.create("device-001", null), pendingRow);
+    assert.deepEqual(
+        await service.create("device-001", ownerSub),
+        {...pendingRow, owner: ownerSub},
+    );
     assert.deepEqual(await service.list(), {items: [pendingRow]});
 });
 
@@ -228,7 +288,7 @@ test("OnboardService maps missing devices to 404 and conflicts to 409", async ()
         }),
     );
     await assert.rejects(
-        () => conflicting.create("device-001"),
+        () => conflicting.create("device-001", null),
         ConflictException,
     );
 });
@@ -258,7 +318,7 @@ class FakePool implements PgPoolLike {
     }
 }
 
-class FakePgOnboardStore extends PgOnboardStore {
+class FakePgPoolService extends PgPoolService {
     public constructor(
         configuration: BackendConfiguration,
         private readonly fakePool: PgPoolLike,
@@ -280,9 +340,9 @@ function resultWith(rows: unknown[], rowCount?: number): PgQueryResultLike {
     return {rows, rowCount: rowCount ?? rows.length};
 }
 
-test("PgOnboardStore migrates on first use, then inserts and lists rows", async () => {
+test("PgOnboardStore initializes the pool, migrates, then inserts and lists rows", async () => {
     const pool = new FakePool((sql) => {
-        if (sql === ONBOARD_TABLE_SQL) {
+        if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
             return resultWith([]);
         }
         assert.ok(sql.startsWith("INSERT INTO onboard_list"));
@@ -290,50 +350,58 @@ test("PgOnboardStore migrates on first use, then inserts and lists rows", async 
             {
                 device_id: "device-001",
                 status: "pending",
+                owner: ownerSub,
                 created_at: createdAt,
                 claimed_at: null,
             },
         ]);
     });
-    const store = new FakePgOnboardStore(baseConfiguration, pool, secret);
+    const store = new PgOnboardStore(new FakePgPoolService(baseConfiguration, pool, secret));
 
-    assert.deepEqual(await store.insert("device-001"), pendingRow);
-    assert.equal(pool.queries.length, 2);
+    assert.deepEqual(await store.insert("device-001", ownerSub), {
+        ...pendingRow,
+        owner: ownerSub,
+    });
+    assert.equal(pool.queries.length, 4);
+    assert.equal(pool.queries[0]?.sql, "SELECT 1");
     assert.match(
-        pool.queries[0]?.sql ?? "",
+        pool.queries[1]?.sql ?? "",
         /^CREATE TABLE IF NOT EXISTS onboard_list \(/,
     );
-    assert.deepEqual(pool.queries[1]?.values, ["device-001"]);
+    assert.ok(pool.queries[1]?.sql.includes("owner TEXT"));
+    assert.equal(pool.queries[2]?.sql, ONBOARD_OWNER_COLUMN_SQL);
+    assert.deepEqual(pool.queries[3]?.values, ["device-001", ownerSub]);
 
     const listingPool = new FakePool((sql) => {
-        if (sql === ONBOARD_TABLE_SQL) {
+        if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
             return resultWith([]);
         }
-        assert.ok(sql.startsWith("SELECT device_id, status, created_at, claimed_at"));
+        assert.ok(sql.startsWith("SELECT device_id, status, owner, created_at, claimed_at"));
         return resultWith([
             {
                 device_id: "device-002",
                 status: "claimed",
+                owner: ownerSub,
                 created_at: createdAt,
                 claimed_at: claimedAt,
             },
             {
                 device_id: "device-001",
                 status: "pending",
+                owner: null,
                 created_at: createdAt,
                 claimed_at: null,
             },
         ]);
     });
-    const listingStore = new FakePgOnboardStore(
-        baseConfiguration,
-        listingPool,
-        secret,
+    const listingStore = new PgOnboardStore(
+        new FakePgPoolService(baseConfiguration, listingPool, secret),
     );
     assert.deepEqual(await listingStore.list(), [
         {
             deviceId: "device-002",
             status: "claimed",
+            owner: ownerSub,
             createdAt: "2026-12-11T10:00:00.000Z",
             claimedAt: "2026-12-11T11:00:00.000Z",
         },
@@ -341,9 +409,33 @@ test("PgOnboardStore migrates on first use, then inserts and lists rows", async 
     ]);
 });
 
+test("PgOnboardStore inserts a null owner when no owner is given", async () => {
+    const pool = new FakePool((sql) => {
+        if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
+            return resultWith([]);
+        }
+        assert.ok(sql.startsWith("INSERT INTO onboard_list"));
+        return resultWith([
+            {
+                device_id: "device-003",
+                status: "pending",
+                owner: null,
+                created_at: createdAt,
+                claimed_at: null,
+            },
+        ]);
+    });
+    const store = new PgOnboardStore(new FakePgPoolService(baseConfiguration, pool, secret));
+    assert.deepEqual(await store.insert("device-003", null), {
+        ...pendingRow,
+        deviceId: "device-003",
+    });
+    assert.deepEqual(pool.queries[3]?.values, ["device-003", null]);
+});
+
 test("PgOnboardStore maps duplicate inserts to 409", async () => {
     const pool = new FakePool((sql) => {
-        if (sql === ONBOARD_TABLE_SQL) {
+        if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
             return resultWith([]);
         }
         throw Object.assign(
@@ -353,9 +445,9 @@ test("PgOnboardStore maps duplicate inserts to 409", async () => {
             {code: "23505"},
         );
     });
-    const store = new FakePgOnboardStore(baseConfiguration, pool, secret);
+    const store = new PgOnboardStore(new FakePgPoolService(baseConfiguration, pool, secret));
     await assert.rejects(
-        () => store.insert("device-001"),
+        () => store.insert("device-001", null),
         (error: unknown) =>
             error instanceof ConflictException
             && /already on the onboard list/.test(error.message),
@@ -365,40 +457,65 @@ test("PgOnboardStore maps duplicate inserts to 409", async () => {
 test("PgOnboardStore reports deletions through a boolean", async () => {
     const deleteRowCount = async (rowCount: number): Promise<boolean> => {
         const pool = new FakePool((sql) => {
-            if (sql === ONBOARD_TABLE_SQL) {
+            if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
                 return resultWith([]);
             }
             assert.ok(sql.startsWith("DELETE FROM onboard_list"));
             return resultWith([], rowCount);
         });
-        const store = new FakePgOnboardStore(baseConfiguration, pool, secret);
+        const store = new PgOnboardStore(new FakePgPoolService(baseConfiguration, pool, secret));
         const removed = await store.remove("device-001");
-        assert.deepEqual(pool.queries[1]?.values, ["device-001"]);
+        assert.deepEqual(pool.queries[3]?.values, ["device-001"]);
         return removed;
     };
     assert.equal(await deleteRowCount(1), true);
     assert.equal(await deleteRowCount(0), false);
 });
 
-test("PgOnboardStore without ONBOARD_DB_SECRET_ARN answers 503 without touching Postgres", async () => {
+test("PgPoolService without ONBOARD_DB_SECRET_ARN answers 503 without touching Postgres", async () => {
     const pool = new FakePool(() => {
         throw new Error("unreachable");
     });
-    const store = new FakePgOnboardStore(disabledConfiguration, pool, secret);
+    const pgPool = new FakePgPoolService(disabledConfiguration, pool, secret);
     await assert.rejects(
-        () => store.list(),
+        () => pgPool.getPool(),
         (error: unknown) =>
             error instanceof ServiceUnavailableException
             && /ONBOARD_DB_SECRET_ARN/.test(error.message),
     );
+    const store = new PgOnboardStore(pgPool);
+    await assert.rejects(() => store.list(), ServiceUnavailableException);
     assert.equal(pool.queries.length, 0);
+});
+
+test("PgOnboardStore maps migration failures to 503 and retries on the next call", async () => {
+    let migrations = 0;
+    const pool = new FakePool((sql) => {
+        if (sql === "SELECT 1") {
+            return resultWith([]);
+        }
+        if (sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
+            migrations += 1;
+            throw new Error("relation checksum mismatch");
+        }
+        return resultWith([]);
+    });
+    const store = new PgOnboardStore(new FakePgPoolService(baseConfiguration, pool, secret));
+    await assert.rejects(
+        () => store.list(),
+        (error: unknown) =>
+            error instanceof ServiceUnavailableException
+            && /migrate/.test(error.message),
+    );
+    await store.onModuleInit();
+    assert.equal(migrations, 2);
 });
 
 test("PgOnboardStore maps Postgres failures to 503 and keeps the app alive", async () => {
     const pool = new FakePool(() => {
         throw new Error("connection refused");
     });
-    const store = new FakePgOnboardStore(baseConfiguration, pool, secret);
+    const store = new PgOnboardStore(new FakePgPoolService(baseConfiguration, pool, secret));
     await assert.rejects(() => store.list(), ServiceUnavailableException);
     await store.onModuleInit();
 });

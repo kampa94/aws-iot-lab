@@ -5,21 +5,43 @@ export const MAX_ONBOARD_DEVICE_ID_LENGTH = 128;
 /** AWS IoT ThingName: letters, digits, ":", "_" and "-", 1 to 128 characters. */
 const ONBOARD_DEVICE_ID_PATTERN = /^[a-zA-Z0-9:_-]{1,128}$/;
 
-/** Creates the onboard_list table when missing; runs at module bootstrap. */
+/**
+ * Creates the onboard_list table when missing; runs at module bootstrap.
+ * owner stores the Cognito sub resolved by the API from the owner email;
+ * the provisioning hook copies it into device_ownership.
+ * Tables deployed before Sprint 3 lack owner: ONBOARD_OWNER_COLUMN_SQL adds
+ * the column right after this CREATE, so the bootstrap stays idempotent.
+ */
 export const ONBOARD_TABLE_SQL =
     "CREATE TABLE IF NOT EXISTS onboard_list ("
     + "device_id TEXT PRIMARY KEY, "
+    + "owner TEXT, "
     + "status TEXT NOT NULL DEFAULT 'pending' "
     + "CHECK (status IN ('pending','claimed')), "
     + "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
     + "claimed_at TIMESTAMPTZ)";
 
+/** Adds the owner column to tables deployed before Sprint 3; idempotent. */
+export const ONBOARD_OWNER_COLUMN_SQL =
+    "ALTER TABLE onboard_list ADD COLUMN IF NOT EXISTS owner TEXT";
+
+/**
+ * Creates the device_ownership table when missing; runs at store bootstrap.
+ * The provisioning hook assumes both this table and onboard_list.owner exist.
+ */
+export const DEVICE_OWNERSHIP_TABLE_SQL =
+    "CREATE TABLE IF NOT EXISTS device_ownership ("
+    + "device_id TEXT PRIMARY KEY, "
+    + "user_sub TEXT NOT NULL, "
+    + "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+    + "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())";
+
 export const INSERT_ONBOARD_SQL =
-    "INSERT INTO onboard_list (device_id) VALUES ($1) "
-    + "RETURNING device_id, status, created_at, claimed_at";
+    "INSERT INTO onboard_list (device_id, owner) VALUES ($1, $2) "
+    + "RETURNING device_id, status, owner, created_at, claimed_at";
 
 export const SELECT_ONBOARD_SQL =
-    "SELECT device_id, status, created_at, claimed_at "
+    "SELECT device_id, status, owner, created_at, claimed_at "
     + "FROM onboard_list "
     + "ORDER BY created_at DESC, device_id ASC";
 
@@ -29,6 +51,8 @@ export const DELETE_ONBOARD_SQL =
 export interface OnboardRow {
     readonly deviceId: string;
     readonly status: "pending" | "claimed";
+    /** Cognito sub of the owner assigned at onboarding, when present. */
+    readonly owner: string | null;
     readonly createdAt: string;
     readonly claimedAt: string | null;
 }
@@ -36,6 +60,7 @@ export interface OnboardRow {
 export interface OnboardDbRow {
     readonly device_id: string;
     readonly status: string;
+    readonly owner: string | null;
     readonly created_at: Date;
     readonly claimed_at: Date | null;
 }
@@ -62,6 +87,7 @@ export function toOnboardRow(raw: OnboardDbRow): OnboardRow {
     return {
         deviceId: raw.device_id,
         status: raw.status as OnboardRow["status"],
+        owner: raw.owner ?? null,
         createdAt: raw.created_at.toISOString(),
         claimedAt: raw.claimed_at === null
             ? null

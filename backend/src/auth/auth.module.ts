@@ -1,15 +1,20 @@
 import {Global, Module} from "@nestjs/common";
 
-import {AdminKeyGuard} from "./admin-key.guard";
+import {AuthController} from "./auth.controller";
+import {AuthService} from "./auth.service";
+import {JwtAuthGuard} from "./jwt-auth.guard";
+import {RolesGuard} from "./roles.guard";
 
 /**
- * Shared guard for admin-only routes. The guard itself resolves
- * BACKEND_CONFIGURATION from the global DynamoModule export.
+ * Authentication: public Cognito proxy routes, the shared JwtAuthGuard
+ * and the RolesGuard. BACKEND_CONFIGURATION is resolved from the global
+ * DynamoModule export.
  */
 @Global()
 @Module({
-    providers: [AdminKeyGuard],
-    exports: [AdminKeyGuard],
+    controllers: [AuthController],
+    providers: [AuthService, JwtAuthGuard, RolesGuard],
+    exports: [AuthService, JwtAuthGuard, RolesGuard],
 })
 export class AuthModule {
 }

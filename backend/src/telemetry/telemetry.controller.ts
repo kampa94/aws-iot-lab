@@ -1,10 +1,13 @@
-import {Controller, Get, Param, Query} from "@nestjs/common";
+import {Controller, Get, Param, Query, UseGuards} from "@nestjs/common";
 
+import {JwtAuthGuard} from "../auth/jwt-auth.guard";
+import {DeviceOwnershipGuard} from "../ownership/ownership.guard";
 import type {TelemetryBucket} from "../lib/aggregate";
 import type {TelemetryItem} from "../lib/query-params";
 import {TelemetryService} from "./telemetry.service";
 
 @Controller("devices")
+@UseGuards(JwtAuthGuard, DeviceOwnershipGuard)
 export class TelemetryController {
     public constructor(private readonly telemetry: TelemetryService) {
     }

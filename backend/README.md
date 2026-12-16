@@ -1,19 +1,28 @@
 # nExpressed Backend
 
-Servizio HTTP TypeScript/NestJS in sola lettura per consultare le telemetrie
-nExpressed salvate nella tabella DynamoDB esistente `nexpressed-telemetry`.
-Espone ultimo stato, finestra temporale e aggregazioni per bucket. Non scrive
+Servizio HTTP TypeScript/NestJS per consultare le telemetrie nExpressed
+salvate nella tabella DynamoDB esistente `nexpressed-telemetry`. Espone
+ultimo stato, finestra temporale e aggregazioni per bucket. Non scrive
 su DynamoDB e non crea risorse AWS. Espone inoltre le rotte amministrative
 `/onboard-list` sulla tabella Postgres `onboard_list`, che autorizza il
-provisioning dei device IoT.
+provisioning dei device IoT, e il proxy di autenticazione Cognito
+`/auth/*` con validazione JWT lato backend.
 
 ## Requisiti
 
 - Node.js `>= 22.12.0` e npm.
 - Tabella DynamoDB `nexpressed-telemetry` nella regione `eu-west-1`, con chiavi
   `deviceId` (S) e `timestamp` (S).
+- Cognito User Pool con i gruppi `admins` e `users` e un app client con il
+  flow `USER_PASSWORD_AUTH` abilitato. L'utente admin seed nasce
+  `FORCE_CHANGE_PASSWORD`.
 - Identità AWS con permessi `dynamodb:Query` e `dynamodb:DescribeTable` sulla
-  tabella. Le credenziali vengono risolte tramite la catena default dell'SDK AWS.
+  tabella, `cognito-idp:InitiateAuth`, `cognito-idp:SignUp`,
+  `cognito-idp:AdminConfirmSignUp`, `cognito-idp:AdminAddUserToGroup` e
+  `cognito-idp:AdminGetUser` sul pool, più `iot:ListThings` per `GET /devices`,
+  `iot-data:GetThingShadow`/`UpdateThingShadow` per lo shadow e
+  `secretsmanager:GetSecretValue` sul secret onboard. Le credenziali vengono
+  risolte tramite la catena default dell'SDK AWS.
 - Nessun database locale o servizio AWS emulato è necessario per i test unitari.
 
 Il TTL della tabella conserva indicativamente 30 giorni di dati: il servizio non
@@ -31,14 +40,16 @@ Il file `.env` è ignorato da Git e non deve essere committato.
 | --- | --- | --- |
 | `AWS_REGION` | `eu-west-1` | Regione dei client AWS; se assente vale `AWS_DEFAULT_REGION`. |
 | `TELEMETRY_TABLE` | `nexpressed-telemetry` | Nome della tabella esistente. |
-| `ADMIN_KEY` | _(assente)_ | Chiave amministrativa per le rotte `/onboard-list`, inviata nell'header `X-Admin-Key`. Senza questa variabile le rotte rispondono 503. |
-| `ONBOARD_DB_SECRET_ARN` | _(assente)_ | ARN del secret Secrets Manager con le credenziali RDS in JSON (`username`, `password`, `host`, `port`, `dbname`). Senza questa variabile le rotte rispondono 503. |
+| `COGNITO_USER_POOL_ID` | _(obbligatoria)_ | User pool che firma i JWT. Obbligatoria: l'avvio fallisce senza. |
+| `COGNITO_CLIENT_ID` | _(obbligatoria)_ | App client usato per login e registrazione. Obbligatoria: l'avvio fallisce senza. |
+| `ONBOARD_DB_SECRET_ARN` | _(assente)_ | ARN del secret Secrets Manager con le credenziali RDS in JSON (`username`, `password`, `host`, `port`, `dbname`). Senza questa variabile le rotte `/onboard-list` e le verifiche ownership rispondono 503. |
+| `IOT_DATA_ENDPOINT` | _(assente)_ | Endpoint data plane IoT per lo shadow; senza questa variabile le rotte shadow rispondono 503. |
 | `PORT` | `3000` | Porta di ascolto HTTP, da 1 a 65535. |
 
 Se richiesto dall'ambiente, `.env` può anche contenere
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`. Senza queste
-variabili resta attiva la normale catena delle credenziali AWS. Regione, tabella
-o porta non valide bloccano l'avvio con `ConfigurationError`.
+variabili resta attiva la normale catena delle credenziali AWS. Regione, tabella,
+porta o le variabili Cognito non valide bloccano l'avvio con `ConfigurationError`.
 
 ## Installazione e avvio
 
@@ -68,20 +79,116 @@ npm test
 
 Il comando compila sorgenti e test, poi esegue `node:test` sui file in `dist`.
 I test coprono validazione, costruzione delle query, paginazione e aggregazioni,
-più il modulo `onboard-list` (guard `X-Admin-Key`, mappature ed errori) con
-Postgres e Secrets Manager mockati; non richiedono credenziali AWS né un
-database.
+il proxy Cognito (client fake), i guard JWT e ruoli (verifier fake), il filtro
+ownership (store fake), più i moduli onboard-list e ownership con Postgres e
+Secrets Manager mockati; non richiedono credenziali AWS né un database.
+
+## Autenticazione
+
+Non esiste più una chiave statica: tutte le rotte tranne `/health` e `/auth/*`
+richiedono un JWT Cognito nell'header `Authorization: Bearer <idToken>`.
+Il token è l'**id token** restituito dal login. Il backend lo verifica con
+`aws-jwt-verify` (firma JWKS, issuer e clientId del pool) e attacca alla
+richiesta `user = {sub, email, groups}`, dove `groups` viene dal claim
+`cognito:groups`. Token mancante o invalido → 401; se la configurazione Cognito
+manca a runtime → 503 (configurazione assente all'avvio).
+
+### Login e challenge
+
+```bash
+curl -s -X POST http://localhost:3000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@example.com","password":"TEMPORANEA"}'
+```
+
+Risposta 200 per credenziali valide:
+
+```json
+{
+  "user": { "email": "admin@example.com", "groups": ["admins"] },
+  "tokens": { "idToken": "…", "accessToken": "…", "refreshToken": "…" }
+}
+```
+
+L'admin seed nasce `FORCE_CHANGE_PASSWORD`: al primo login Cognito risponde con
+il challenge `NEW_PASSWORD_REQUIRED` e il proxy risponde 200 con
+
+```json
+{ "challenge": "NEW_PASSWORD_REQUIRED", "email": "admin@example.com", "session": "…" }
+```
+
+Il cambio password completa il challenge:
+
+```bash
+curl -s -X POST http://localhost:3000/auth/new-password \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@example.com","session":"…","newPassword":"NuovaPass123!"}'
+```
+
+La risposta ha la stessa shape del login riuscito. Credenziali errate → 401 con
+messaggio generico; password fuori policy → 400 con il motivo Cognito.
+
+### Registrazione self-service
+
+```bash
+curl -s -X POST http://localhost:3000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"owner@example.com","password":"NuovaPass123!"}'
+```
+
+Risposta 201 `{"email":"owner@example.com"}`. Il flow è SignUp → conferma
+automatica (`AdminConfirmSignUp`) → aggiunta al gruppo `users`.
+
+> Nota sandbox: la registrazione usa l'auto-conferma con
+> `AdminConfirmSignUp` per non dipendere da SES (senza un'identità email
+> verificata Cognito non invia il codice). In produzione la conferma avviene
+> via codice ricevuto per email, non automaticamente.
+
+Email già registrata → 409.
+
+### Refresh
+
+```bash
+curl -s -X POST http://localhost:3000/auth/refresh \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken":"…"}'
+```
+
+Risposta 200 con la stessa shape del login riuscito. Il refresh token non
+ruota: la risposta lo riporta invariato.
+
+### Ruoli e ownership
+
+Due gruppi Cognito alimentano i guard:
+
+- `admins`: vede e opera su tutte le macchine, gestisce `/onboard-list`,
+  assegna e riassegna le macchine con `PUT /devices/:deviceId/owner`.
+- `users`: vede e comanda solo le macchine che gli appartengono
+  (riga in `device_ownership` con `user_sub` pari al proprio sub Cognito).
+
+L'ownership vive in Postgres (`device_ownership`, creata da
+`infrastructure/lambdas/onboard-hook/schema.sql`): una macchina ha un solo
+proprietario, un utente può averne più di una. La riga nasce in due modi:
+
+1. al provisioning: `POST /onboard-list` accetta un `owner` (email) opzionale;
+   il backend lo risolve nel sub Cognito con `AdminGetUser` e salva il **sub**
+   nella colonna `owner`. L'hook Lambda copia quella colonna in
+   `device_ownership.user_sub` nella stessa transazione del claim.
+2. da admin: `PUT /devices/:deviceId/owner {email}` risolve il sub e fa UPSERT
+   su `device_ownership` (assegnazione o riassegnazione). Email senza utente
+   Cognito corrispondente → 404.
 
 ## API
 
-Tutti gli endpoint sono `GET` e restituiscono JSON. Nei due endpoint su finestra
-temporale `from` e `to` sono obbligatori e devono essere date ISO 8601; sono
-ammessi anche offset e valori date-only. Prima della query ogni data viene
-normalizzata in UTC con millisecondi e suffisso `Z`. È richiesto `from <= to`.
+Tutte le rotte dati richiedono `Authorization: Bearer <idToken>`; `/health` e
+`/auth/*` sono pubbliche. Nei due endpoint su finestra temporale `from` e `to`
+sono obbligatori e devono essere date ISO 8601; sono ammessi anche offset e
+valori date-only. Prima della query ogni data viene normalizzata in UTC con
+millisecondi e suffisso `Z`. È richiesto `from <= to`.
 
 ### Health
 
-Esegue `DescribeTable` come sonda di raggiungibilità della tabella.
+Esegue `DescribeTable` come sonda di raggiungibilità della tabella. Pubblica.
 
 ```bash
 curl -s http://localhost:3000/health
@@ -93,10 +200,33 @@ Risposta positiva:
 { "status": "ok" }
 ```
 
+### Elenco device
+
+Admins: tutte le macchine; users: solo le proprie.
+
+```bash
+curl -s http://localhost:3000/devices -H "Authorization: Bearer $ID_TOKEN"
+```
+
+### Assegnazione owner (admin)
+
+```bash
+curl -s -X PUT http://localhost:3000/devices/device-001/owner \
+  -H "Authorization: Bearer $ADMIN_ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"owner@example.com"}'
+```
+
+Risposta 200; `owner` è il sub Cognito risolto:
+
+```json
+{ "deviceId": "device-001", "owner": "9d0c0f16-8e9a-4f2d-a1b2-c3d4e5f60718" }
+```
+
 ### Ultimo record di un device
 
 ```bash
-curl -s http://localhost:3000/devices/device-001/latest
+curl -s http://localhost:3000/devices/device-001/latest -H "Authorization: Bearer $ID_TOKEN"
 ```
 
 Restituisce direttamente l'item DynamoDB raw più recente. Se il device non ha
@@ -105,7 +235,8 @@ record, restituisce 404.
 ### Telemetrie in una finestra temporale
 
 ```bash
-curl -s "http://localhost:3000/devices/device-001/telemetry?from=2026-12-10T12:00:00Z&to=2026-12-10T12:10:00Z&limit=100"
+curl -s "http://localhost:3000/devices/device-001/telemetry?from=2026-12-10T12:00:00Z&to=2026-12-10T12:10:00Z&limit=100" \
+  -H "Authorization: Bearer $ID_TOKEN"
 ```
 
 I record sono ordinati dal più recente al meno recente. `limit` è opzionale e
@@ -129,7 +260,8 @@ vale 100 per default; ammette interi da 1 a 100. Il servizio segue
 ### Aggregazioni in una finestra temporale
 
 ```bash
-curl -s "http://localhost:3000/devices/device-001/telemetry/aggregate?from=2026-12-10T12:00:00Z&to=2026-12-10T12:10:00Z&bucket=60"
+curl -s "http://localhost:3000/devices/device-001/telemetry/aggregate?from=2026-12-10T12:00:00Z&to=2026-12-10T12:10:00Z&bucket=60" \
+  -H "Authorization: Bearer $ID_TOKEN"
 ```
 
 `bucket` è obbligatorio ed espresso in secondi come intero positivo. Il servizio
@@ -152,46 +284,66 @@ vengono creati e il risultato è ordinato per tempo crescente.
 }
 ```
 
-### Onboard list
+### Shadow e comandi (digital twin)
+
+```bash
+curl -s http://localhost:3000/devices/device-001/shadow -H "Authorization: Bearer $ID_TOKEN"
+curl -s -X PUT http://localhost:3000/devices/device-001/shadow/desired \
+  -H "Authorization: Bearer $ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"power":true,"waterMl":200}'
+```
+
+Legge lo classic shadow IoT Core e imposta il desired (campi ammessi
+`power`, `waterMl`, `coffeeG`, `brew`); l'emulatore applica il delta via MQTT e
+aggiorna il reported.
+
+### Onboard list (admin)
 
 CRUD amministrativo sulla tabella Postgres `onboard_list`, che decide quali
 device possono completare il provisioning IoT: un hook Lambda legge la stessa
-tabella e, al termine del provisioning, porta la riga a `claimed`. Il reset
-per un re-provisioning è `DELETE` seguito da un nuovo `POST`.
+tabella e, al termine del provisioning, porta la riga a `claimed` e copia
+l'owner in `device_ownership`. Il reset per un re-provisioning è `DELETE`
+seguito da un nuovo `POST`.
 
 Prerequisiti:
 
 - `terraform apply` dell'infrastruttura RDS e del secret Secrets Manager
   (`aws_secretsmanager_secret.onboard_db`); l'ARN del secret è nell'output
   `onboard_db_secret_arn`.
-- Variabili `ADMIN_KEY` e `ONBOARD_DB_SECRET_ARN` nel `.env`, più la regione
-  AWS. Senza una delle due le rotte rispondono 503 e il resto del servizio
-  resta funzionante.
+- Applicare `infrastructure/lambdas/onboard-hook/schema.sql` (aggiunge la
+  colonna `owner` a `onboard_list` e crea `device_ownership`).
+- Variabili `ONBOARD_DB_SECRET_ARN` e Cognito nel `.env`, più la regione AWS.
+  Senza ARN le rotte rispondono 503 e il resto del servizio resta funzionante.
 
-La tabella viene creata all'avvio con `CREATE TABLE IF NOT EXISTS`; se
-Postgres non è raggiungibile il servizio parte comunque e le rotte
+La tabella `onboard_list` viene creata all'avvio con `CREATE TABLE IF NOT
+EXISTS`; se Postgres non è raggiungibile il servizio parte comunque e le rotte
 `/onboard-list` rispondono 503 con un messaggio esplicito. Le credenziali RDS
 sono lette da Secrets Manager e tenute solo in memoria: nessuna password su
-disco. Ogni richiesta richiede l'header `X-Admin-Key` uguale a `ADMIN_KEY`.
+disco. Ogni richiesta richiede un Bearer token di un utente del gruppo
+`admins`.
 
 `deviceId` segue il formato ThingName di AWS IoT: da 1 a 128 caratteri tra
-lettere, cifre, `:`, `_` e `-`.
+lettere, cifre, `:`, `_` e `-`. Il campo opzionale `owner` è un'email: viene
+risolta nel sub Cognito prima del salvataggio, quindi la riga risposta riporta
+il sub in `owner`. Email senza utente Cognito → 404.
 
 Inserisce una riga con stato `pending`; 409 se il device è già presente:
 
 ```bash
 curl -s -X POST http://localhost:3000/onboard-list \
+  -H "Authorization: Bearer $ADMIN_ID_TOKEN" \
   -H "Content-Type: application/json" \
-  -H "X-Admin-Key: CHIAVE" \
-  -d '{"deviceId":"device-001"}'
+  -d '{"deviceId":"device-001","owner":"owner@example.com"}'
 ```
 
-Risposta 201:
+Risposta 201 (`owner` è il sub Cognito, `null` se omesso):
 
 ```json
 {
   "deviceId": "device-001",
   "status": "pending",
+  "owner": "9d0c0f16-8e9a-4f2d-a1b2-c3d4e5f60718",
   "createdAt": "2026-12-11T10:00:00.000Z",
   "claimedAt": null
 }
@@ -200,27 +352,14 @@ Risposta 201:
 Elenca le righe, dalla più recente:
 
 ```bash
-curl -s http://localhost:3000/onboard-list -H "X-Admin-Key: CHIAVE"
+curl -s http://localhost:3000/onboard-list -H "Authorization: Bearer $ADMIN_ID_TOKEN"
 ```
 
-```json
-{
-  "items": [
-    {
-      "deviceId": "device-001",
-      "status": "claimed",
-      "createdAt": "2026-12-11T10:00:00.000Z",
-      "claimedAt": "2026-12-11T11:00:00.000Z"
-    }
-  ]
-}
-```
-
-Rimuove una riga; 404 se il device non è in lista:
+Rimouve una riga; 404 se il device non è in lista:
 
 ```bash
 curl -s -X DELETE http://localhost:3000/onboard-list/device-001 \
-  -H "X-Admin-Key: CHIAVE"
+  -H "Authorization: Bearer $ADMIN_ID_TOKEN"
 ```
 
 ## Codici di risposta
@@ -228,14 +367,15 @@ curl -s -X DELETE http://localhost:3000/onboard-list/device-001 \
 | Codice | Condizione |
 | --- | --- |
 | 200 | Richiesta completata; per `/health` la sonda `DescribeTable` è riuscita. |
-| 201 | `POST /onboard-list` ha creato la riga. |
+| 201 | `POST /auth/register` o `POST /onboard-list` hanno creato la risorsa. |
 | 204 | `DELETE /onboard-list/:deviceId` ha rimosso la riga. |
-| 400 | `deviceId` vuoto, `from`/`to` mancanti o non ISO, `from > to`, `limit` non intero o minore di 1, `bucket` mancante o non intero positivo, `deviceId` di `/onboard-list` non conforme al formato ThingName. |
-| 401 | Header `X-Admin-Key` mancante o errato sulle rotte `/onboard-list`. |
-| 404 | Nessun record per `/devices/:deviceId/latest`, device assente in `DELETE /onboard-list/:deviceId`, oppure rotta inesistente. |
-| 409 | `POST /onboard-list` con un `deviceId` già presente in tabella. |
+| 400 | Body invalido (`deviceId`, `email`, `password`, `session`, `refreshToken`, `from`/`to`, `limit`, `bucket`, owner non risolvibile per formato), password fuori policy Cognito. |
+| 401 | Bearer token mancante o invalido, credenziali di login errate, refresh token scaduto, utente non confermato. |
+| 403 | Ruolo mancante (rotte admin) o device non posseduto dall'utente. |
+| 404 | Nessun record per `/devices/:deviceId/latest`, device o email assente in `DELETE /onboard-list/:deviceId`, email senza utente Cognito, oppure rotta inesistente. |
+| 409 | Email già registrata o `POST /onboard-list` con un `deviceId` già presente. |
 | 422 | `limit` maggiore di 100. |
-| 503 | Errore AWS durante `DescribeTable` o `Query`; errore Postgres o Secrets Manager sulle rotte `/onboard-list`; `ADMIN_KEY` o `ONBOARD_DB_SECRET_ARN` non configurati. |
+| 503 | Errore AWS durante `DescribeTable` o `Query`; errore Cognito inatteso; errore Postgres o Secrets Manager sulle rotte onboard/ownership; `ONBOARD_DB_SECRET_ARN` o `IOT_DATA_ENDPOINT` non configurati. |
 
 Gli errori AWS e Postgres vengono registrati con nome e messaggio dell'errore,
 senza stampare variabili d'ambiente o credenziali.

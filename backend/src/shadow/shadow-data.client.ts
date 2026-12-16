@@ -94,7 +94,7 @@ function parseShadowPayload(payload: Uint8Array | undefined): ShadowView {
 
 /**
  * Thin AWS IoT data-plane wrapper. Without IOT_DATA_ENDPOINT every
- * call fails closed with ShadowError, mirroring the ADMIN_KEY guard.
+ * call fails closed with ShadowError, mirroring the JwtAuthGuard.
  */
 @Injectable()
 export class AwsShadowDataClient implements ShadowDataClient {
