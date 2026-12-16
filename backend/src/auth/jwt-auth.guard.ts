@@ -84,7 +84,7 @@ export class JwtAuthGuard implements CanActivate {
         const verifier = CognitoJwtVerifier.create({
             userPoolId: cognito.userPoolId,
             clientId: cognito.clientId,
-            tokenUsage: "id",
+            tokenUse: "id",
         });
         // The library type makes the second verify argument conditional:
         // user pool, client id and token use are already bound above.
