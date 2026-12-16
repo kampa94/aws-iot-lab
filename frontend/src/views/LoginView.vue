@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import {ref} from "vue";
-import {useRouter} from "vue-router";
+import {onMounted, ref} from "vue";
+import {useRoute, useRouter} from "vue-router";
 
 import {completeNewPassword, login} from "../api";
 import {useSession, type Session} from "../composables/useSession";
 
+const REGISTERED_MESSAGE = "Registrazione riuscita. Accedi con le tue credenziali.";
+
 const router = useRouter();
+const route = useRoute();
 const {setSession} = useSession();
 
 const step = ref<"credentials" | "new-password">("credentials");
@@ -22,6 +25,14 @@ function showNotice(message: string, alert: boolean): void {
     notice.value = message;
     noticeAlert.value = alert;
 }
+
+onMounted(() => {
+    if (route.query["registered"] !== "1") {
+        return;
+    }
+    showNotice(REGISTERED_MESSAGE, false);
+    void router.replace({path: "/login"});
+});
 
 function enterSession(session: Session): void {
     setSession(session);
@@ -129,6 +140,9 @@ function backToCredentials(): void {
                 </label>
                 <button type="submit" :aria-disabled="submitting">
                     {{ submitting ? "Accesso…" : "Accedi" }}
+                </button>
+                <button type="button" class="secondary-button" @click="router.push('/register')">
+                    Registrati
                 </button>
             </form>
 

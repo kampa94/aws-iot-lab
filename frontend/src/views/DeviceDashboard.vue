@@ -3,9 +3,11 @@ import {computed, onMounted, ref} from "vue";
 
 import ErrorBanner from "../components/ErrorBanner.vue";
 import {
+    claimDevice,
     getAggregate,
     getDevices,
     getLatest,
+    isValidDeviceId,
     type AggregateMetric,
     type ApiError,
     type DeviceSummary,
@@ -20,8 +22,54 @@ import {
     toDateTimeLocalValue,
 } from "../formatting";
 import {useDevice} from "../composables/useDevice";
+import {useSession} from "../composables/useSession";
 
 const {deviceId, select} = useDevice();
+const {user} = useSession();
+
+/** Claim section is meant for the users group only. */
+const isUser = computed(() => {
+    const current = user.value;
+    return current !== null && current.groups.includes("users");
+});
+
+const claimDeviceId = ref("");
+const claiming = ref(false);
+const claimNotice = ref<string | null>(null);
+const claimNoticeAlert = ref(false);
+
+function showClaimNotice(message: string, alert: boolean): void {
+    claimNotice.value = message;
+    claimNoticeAlert.value = alert;
+}
+
+async function claim(): Promise<void> {
+    if (claiming.value) {
+        return;
+    }
+    const candidate = claimDeviceId.value.trim();
+    if (!isValidDeviceId(candidate)) {
+        showClaimNotice(
+            "Formato deviceId non valido: 1-128 caratteri tra lettere, cifre, ':', '_' e '-'.",
+            true,
+        );
+        return;
+    }
+
+    claimNotice.value = null;
+    claiming.value = true;
+    const result = await claimDevice(candidate);
+    claiming.value = false;
+    if (!result.ok) {
+        showClaimNotice(result.error.message, true);
+        return;
+    }
+    claimDeviceId.value = "";
+    showClaimNotice(
+        `Macchina riservata: ${result.data.deviceId}. Il provisioning della macchina la collegherà al tuo account.`,
+        false,
+    );
+}
 
 type DeviceListState =
     | {readonly kind: "idle"}
@@ -268,8 +316,8 @@ onMounted(() => {
 </script>
 
 <template>
-    <form class="view" novalidate @submit.prevent="refresh">
-        <section class="card query-panel" aria-label="Filtri telemetria">
+    <div class="view">
+        <form class="card query-panel" aria-label="Filtri telemetria" novalidate @submit.prevent="refresh">
             <div class="controls query-controls">
                 <div class="field field--device">
                     <label for="device-id">Device ID</label>
@@ -349,6 +397,37 @@ onMounted(() => {
             <p class="section-note">
                 {{ lastUpdated ?? "Mai aggiornato in questa sessione." }}
             </p>
+        </form>
+
+        <section v-if="isUser" class="card" aria-labelledby="claim-title">
+            <div class="section-heading">
+                <div>
+                    <h2 id="claim-title">Ottieni macchina</h2>
+                    <p class="section-note">
+                        Inserisci l'identificatore della macchina presente nella lista onboard per riservarla.
+                    </p>
+                </div>
+            </div>
+            <form class="controls onboard-controls" novalidate @submit.prevent="claim">
+                <label class="field field--device" for="claim-device-id">
+                    <span>Device ID da ottenere</span>
+                    <input
+                        id="claim-device-id"
+                        v-model.trim="claimDeviceId"
+                        autocomplete="off"
+                        spellcheck="false"
+                        placeholder="nesxpressed-device-0002"
+                        aria-describedby="claim-device-hint"
+                    />
+                    <span id="claim-device-hint" class="field-hint">1–128 caratteri: lettere, cifre, : _ -</span>
+                </label>
+                <button type="submit" :aria-disabled="claiming">
+                    {{ claiming ? "Richiesta…" : "Ottieni macchina" }}
+                </button>
+            </form>
+            <div v-if="claimNotice !== null" aria-live="polite">
+                <p class="empty-state" :role="claimNoticeAlert ? 'alert' : undefined">{{ claimNotice }}</p>
+            </div>
         </section>
 
         <section class="card" aria-labelledby="latest-title">
@@ -429,5 +508,5 @@ onMounted(() => {
                 </template>
             </div>
         </section>
-    </form>
+    </div>
 </template>

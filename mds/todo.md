@@ -10,6 +10,7 @@
 - [ ] Gestione degli errori di scrittura su DynamoDB
 - [ ] Onboarding transazionale (rollback completo in caso di fallimento)
 - [ ] Rimozione dei path hardcoded
+- [ ] Refactor helper emulatore
 
 **Infrastruttura e deploy**
 - [ ] Backend su EC2

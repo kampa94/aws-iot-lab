@@ -389,6 +389,20 @@ export async function completeNewPassword(
   return { ok: true, data: parsed };
 }
 
+export interface RegisterResult {
+  readonly email: string;
+}
+
+export function register(
+  email: string,
+  password: string,
+): Promise<ApiResult<RegisterResult>> {
+  return request<RegisterResult>("/api/auth/register", {
+    method: "POST",
+    body: { email, password },
+  });
+}
+
 function devicePath(deviceId: string): string {
   return `/api/devices/${encodeURIComponent(deviceId)}`;
 }
@@ -482,5 +496,20 @@ export function setDesiredState(
     method: "PUT",
     headers: authHeaders(),
     body: desired,
+  });
+}
+
+export interface ClaimResult {
+  readonly deviceId: string;
+  readonly status: string;
+  readonly owner: string | null;
+}
+
+export function claimDevice(
+  deviceId: string,
+): Promise<ApiResult<ClaimResult>> {
+  return request<ClaimResult>(`${devicePath(deviceId)}/claim`, {
+    method: "POST",
+    headers: authHeaders(),
   });
 }

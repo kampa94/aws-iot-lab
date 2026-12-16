@@ -45,6 +45,16 @@ export const SELECT_ONBOARD_SQL =
     + "FROM onboard_list "
     + "ORDER BY created_at DESC, device_id ASC";
 
+export const CLAIM_ONBOARD_SQL =
+    "UPDATE onboard_list SET owner = $2 "
+    + "WHERE device_id = $1 AND status = 'pending' "
+    + "AND (owner IS NULL OR owner = $2) "
+    + "RETURNING device_id, status, owner, created_at, claimed_at";
+
+export const SELECT_ONBOARD_DEVICE_SQL =
+    "SELECT device_id, status, owner, created_at, claimed_at "
+    + "FROM onboard_list WHERE device_id = $1";
+
 export const DELETE_ONBOARD_SQL =
     "DELETE FROM onboard_list WHERE device_id = $1";
 

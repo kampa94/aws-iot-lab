@@ -9,6 +9,7 @@ import {
 
 import {PG_POOL, PgPoolService, PgQueryResultLike,} from "../db/pg-pool.service";
 import {
+    CLAIM_ONBOARD_SQL,
     DELETE_ONBOARD_SQL,
     INSERT_ONBOARD_SQL,
     isUniqueViolation,
@@ -16,6 +17,7 @@ import {
     ONBOARD_TABLE_SQL,
     type OnboardDbRow,
     type OnboardRow,
+    SELECT_ONBOARD_DEVICE_SQL,
     toOnboardRow,
     SELECT_ONBOARD_SQL,
 } from "../lib/onboard";
@@ -91,6 +93,32 @@ export class PgOnboardStore implements OnboardStore, OnModuleInit {
             this.throwUnavailable("delete", error);
         }
         return (result.rowCount ?? 0) > 0;
+    }
+
+    public async claim(
+        deviceId: string,
+        userSub: string,
+    ): Promise<OnboardRow | undefined> {
+        const pool = await this.pgPool.getPool();
+        await this.ensureMigrated();
+        let result: PgQueryResultLike;
+        try {
+            result = await pool.query(CLAIM_ONBOARD_SQL, [deviceId, userSub]);
+        } catch (error: unknown) {
+            this.throwUnavailable("claim", error);
+        }
+        const claimed = result.rows[0] as OnboardDbRow | undefined;
+        if (claimed !== undefined) {
+            return toOnboardRow(claimed);
+        }
+        let existing: PgQueryResultLike;
+        try {
+            existing = await pool.query(SELECT_ONBOARD_DEVICE_SQL, [deviceId]);
+        } catch (error: unknown) {
+            this.throwUnavailable("select", error);
+        }
+        const raw = existing.rows[0] as OnboardDbRow | undefined;
+        return raw === undefined ? undefined : toOnboardRow(raw);
     }
 
     private ensureMigrated(): Promise<void> {

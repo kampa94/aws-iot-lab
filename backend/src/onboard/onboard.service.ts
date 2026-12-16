@@ -1,4 +1,10 @@
-import {BadRequestException, Inject, Injectable, NotFoundException,} from "@nestjs/common";
+import {
+    BadRequestException,
+    ForbiddenException,
+    Inject,
+    Injectable,
+    NotFoundException,
+} from "@nestjs/common";
 
 import {parseOnboardDeviceId, type OnboardRow,} from "../lib/onboard";
 import {ValidationError} from "../lib/validate";
@@ -35,6 +41,34 @@ export class OnboardService {
                 `No device "${deviceId}" on the onboard list.`,
             );
         }
+    }
+
+    /**
+     * Self-service reservation: a user can reserve a pending row for
+     * themselves; repeated calls by the same user and already-claimed rows
+     * owned by that user are idempotent.
+     */
+    public async claimForUser(
+        deviceIdValue: unknown,
+        userSub: string,
+    ): Promise<OnboardRow> {
+        const deviceId = this.parse(deviceIdValue);
+        const row = await this.store.claim(deviceId, userSub);
+        if (row === undefined) {
+            throw new NotFoundException("Device not in the onboard list.");
+        }
+        if (row.status === "claimed") {
+            if (row.owner === userSub) {
+                return row;
+            }
+            throw new ForbiddenException("The device is already activated.");
+        }
+        if (row.owner === userSub) {
+            return row;
+        }
+        throw new ForbiddenException(
+            "The device is already reserved by another user.",
+        );
     }
 
     private parse(deviceIdValue: unknown): string {

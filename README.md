@@ -33,6 +33,13 @@ Il mio ipotetico cliente vuole queste funzionalità:
 - Manutenzione predittiva
 - Aggiunta di nuovi modelli al parco macchine
 
+### Assegnazione macchine all'utente
+
+L'utente registrato inserisce l'identificatore della macchina per ottenerla.
+Se l'identificatore è presente nella lista onboard, la riga viene riservata e al provisioning la macchina diventa sua (ownership in `device_ownership`).
+
+Nota per un ambiente di produzione: l'identificatore non è un nome scelto dall'utente, ma un id univoco della macchina, ad esempio quello stampato su un QR code apposto sul corpo della macchina; l'utente lo scansiona o lo digita, il flusso non cambia.
+
 ## Infrastruttura 
 
 ## Architettura

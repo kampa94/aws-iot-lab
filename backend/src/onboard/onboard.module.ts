@@ -15,6 +15,7 @@ import {OnboardService} from "./onboard.service";
         {provide: ONBOARD_STORE, useClass: PgOnboardStore},
         OnboardService,
     ],
+    exports: [OnboardService],
 })
 export class OnboardModule {
 }

@@ -1,4 +1,4 @@
-import {Body, Controller, Get, Param, Put, UseGuards} from "@nestjs/common";
+import {Body, Controller, Get, Param, Post, Put, UseGuards} from "@nestjs/common";
 
 import {AuthService} from "../auth/auth.service";
 import {CurrentUser} from "../auth/current-user.decorator";
@@ -6,6 +6,8 @@ import {JwtAuthGuard} from "../auth/jwt-auth.guard";
 import type {AuthUser} from "../auth/request-user";
 import {Roles} from "../auth/roles.decorator";
 import {RolesGuard} from "../auth/roles.guard";
+import type {OnboardRow} from "../lib/onboard";
+import {OnboardService} from "../onboard/onboard.service";
 import type {DeviceOwner} from "../ownership/ownership.service";
 import {OwnershipService} from "../ownership/ownership.service";
 import {type DeviceList, DevicesService} from "./devices.service";
@@ -17,6 +19,7 @@ export class DevicesController {
         private readonly devices: DevicesService,
         private readonly ownership: OwnershipService,
         private readonly auth: AuthService,
+        private readonly onboard: OnboardService,
     ) {
     }
 
@@ -36,5 +39,16 @@ export class DevicesController {
     ): Promise<DeviceOwner> {
         const ownerSub = await this.auth.getUserSubByEmail(email);
         return this.ownership.setOwner(deviceId, ownerSub);
+    }
+
+    /** Users reserve a pending onboard-list row for themselves. */
+    @Post(":deviceId/claim")
+    @Roles("users")
+    @UseGuards(RolesGuard)
+    public claim(
+        @Param("deviceId") deviceId: unknown,
+        @CurrentUser() user: AuthUser,
+    ): Promise<OnboardRow> {
+        return this.onboard.claimForUser(deviceId, user.sub);
     }
 }

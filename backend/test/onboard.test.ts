@@ -5,6 +5,7 @@ import {
     BadRequestException,
     type ExecutionContext,
     ConflictException,
+    ForbiddenException,
     Logger,
     NotFoundException,
     ServiceUnavailableException,
@@ -15,6 +16,7 @@ import {JwtAuthGuard, type JwtVerifierLike,} from "../src/auth/jwt-auth.guard";
 import type {AuthUser} from "../src/auth/request-user";
 import type {BackendConfiguration, CognitoConfiguration,} from "../src/config/configuration";
 import {
+    CLAIM_ONBOARD_SQL,
     isUniqueViolation,
     ONBOARD_OWNER_COLUMN_SQL,
     ONBOARD_TABLE_SQL,
@@ -23,6 +25,7 @@ import {
     type OnboardSecret,
     parseOnboardDeviceId,
     parseOnboardSecret,
+    SELECT_ONBOARD_DEVICE_SQL,
     toOnboardRow,
 } from "../src/lib/onboard";
 import {OnboardService} from "../src/onboard/onboard.service";
@@ -69,6 +72,7 @@ const createdAt = new Date("2026-12-11T10:00:00.000Z");
 const claimedAt = new Date("2026-12-11T11:00:00.000Z");
 
 const ownerSub = "9d0c0f16-8e9a-4f2d-a1b2-c3d4e5f60718";
+const otherSub = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
 
 const pendingRow: OnboardRow = {
     deviceId: "device-001",
@@ -245,6 +249,7 @@ function stubStore(overrides: Partial<OnboardStore>): OnboardStore {
         insert: async () => pendingRow,
         list: async () => [pendingRow],
         remove: async () => true,
+        claim: async () => undefined,
         ...overrides,
     };
 }
@@ -290,6 +295,92 @@ test("OnboardService maps missing devices to 404 and conflicts to 409", async ()
     await assert.rejects(
         () => conflicting.create("device-001", null),
         ConflictException,
+    );
+});
+
+test("OnboardService claimForUser reserves rows and maps failures", async () => {
+    const calls: {deviceId: string; userSub: string}[] = [];
+    const reserving = new OnboardService(
+        stubStore({
+            claim: async (deviceId: string, userSub: string) => {
+                calls.push({deviceId, userSub});
+                return {...pendingRow, deviceId, owner: userSub};
+            },
+        }),
+    );
+    assert.deepEqual(await reserving.claimForUser("device-001", ownerSub), {
+        ...pendingRow,
+        owner: ownerSub,
+    });
+    assert.deepEqual(calls, [{deviceId: "device-001", userSub: ownerSub}]);
+    for (const invalid of [undefined, 42, "", "a/b", "x".repeat(129)]) {
+        await assert.rejects(
+            () => reserving.claimForUser(invalid, ownerSub),
+            BadRequestException,
+        );
+    }
+
+    const missing = new OnboardService(
+        stubStore({claim: async () => undefined}),
+    );
+    await assert.rejects(
+        () => missing.claimForUser("device-404", ownerSub),
+        (error: unknown) =>
+            error instanceof NotFoundException
+            && /not in the onboard list/.test(error.message),
+    );
+
+    const pendingOwn = new OnboardService(
+        stubStore({
+            claim: async () => ({...pendingRow, owner: ownerSub}),
+        }),
+    );
+    assert.deepEqual(
+        await pendingOwn.claimForUser("device-001", ownerSub),
+        {...pendingRow, owner: ownerSub},
+    );
+
+    const pendingOther = new OnboardService(
+        stubStore({
+            claim: async () => ({...pendingRow, owner: otherSub}),
+        }),
+    );
+    await assert.rejects(
+        () => pendingOther.claimForUser("device-001", ownerSub),
+        (error: unknown) =>
+            error instanceof ForbiddenException
+            && /reserved by another user/.test(error.message),
+    );
+
+    const claimedOwn = new OnboardService(
+        stubStore({
+            claim: async () => ({
+                ...pendingRow,
+                status: "claimed",
+                owner: ownerSub,
+            }),
+        }),
+    );
+    assert.deepEqual(await claimedOwn.claimForUser("device-001", ownerSub), {
+        ...pendingRow,
+        status: "claimed",
+        owner: ownerSub,
+    });
+
+    const claimedOther = new OnboardService(
+        stubStore({
+            claim: async () => ({
+                ...pendingRow,
+                status: "claimed",
+                owner: otherSub,
+            }),
+        }),
+    );
+    await assert.rejects(
+        () => claimedOther.claimForUser("device-001", ownerSub),
+        (error: unknown) =>
+            error instanceof ForbiddenException
+            && /already activated/.test(error.message),
     );
 });
 
@@ -452,6 +543,77 @@ test("PgOnboardStore maps duplicate inserts to 409", async () => {
             error instanceof ConflictException
             && /already on the onboard list/.test(error.message),
     );
+});
+
+test("PgOnboardStore claims pending rows and reads rows when the claim matches none", async () => {
+    const dbRow = (owner: string | null): OnboardDbRow => ({
+        device_id: "device-001",
+        status: "pending",
+        owner,
+        created_at: createdAt,
+        claimed_at: null,
+    });
+
+    const claimedPool = new FakePool((sql) => {
+        if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
+            return resultWith([]);
+        }
+        assert.equal(sql, CLAIM_ONBOARD_SQL);
+        return resultWith([dbRow(ownerSub)]);
+    });
+    const claimedStore = new PgOnboardStore(
+        new FakePgPoolService(baseConfiguration, claimedPool, secret),
+    );
+    assert.deepEqual(await claimedStore.claim("device-001", ownerSub), {
+        ...pendingRow,
+        owner: ownerSub,
+    });
+    assert.deepEqual(claimedPool.queries[3]?.values, ["device-001", ownerSub]);
+
+    const existingPool = new FakePool((sql) => {
+        if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
+            return resultWith([]);
+        }
+        if (sql === CLAIM_ONBOARD_SQL) {
+            return resultWith([]);
+        }
+        assert.equal(sql, SELECT_ONBOARD_DEVICE_SQL);
+        return resultWith([
+            {
+                device_id: "device-001",
+                status: "claimed",
+                owner: ownerSub,
+                created_at: createdAt,
+                claimed_at: claimedAt,
+            },
+        ]);
+    });
+    const existingStore = new PgOnboardStore(
+        new FakePgPoolService(baseConfiguration, existingPool, secret),
+    );
+    assert.deepEqual(await existingStore.claim("device-001", otherSub), {
+        deviceId: "device-001",
+        status: "claimed",
+        owner: ownerSub,
+        createdAt: "2026-12-11T10:00:00.000Z",
+        claimedAt: "2026-12-11T11:00:00.000Z",
+    });
+    assert.deepEqual(existingPool.queries[4]?.values, ["device-001"]);
+
+    const missingPool = new FakePool((sql) => {
+        if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
+            return resultWith([]);
+        }
+        if (sql === CLAIM_ONBOARD_SQL) {
+            return resultWith([]);
+        }
+        assert.equal(sql, SELECT_ONBOARD_DEVICE_SQL);
+        return resultWith([]);
+    });
+    const missingStore = new PgOnboardStore(
+        new FakePgPoolService(baseConfiguration, missingPool, secret),
+    );
+    assert.equal(await missingStore.claim("device-404", ownerSub), undefined);
 });
 
 test("PgOnboardStore reports deletions through a boolean", async () => {
