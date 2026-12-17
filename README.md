@@ -44,6 +44,12 @@ Nota per un ambiente di produzione: l'identificatore non è un nome scelto dall'
 ## Architettura
 ![infrastruttura](/mds/src/infrastruttura.jpeg)
 
+Lo schema sopra è l'architettura di riferimento a fine esercizio. Lo stato attuale differisce per tre punti, sufficienti così ai fini dell'esercizio:
+
+- **Frontend e backend**: lo schema prevede CloudFront + S3, WAF + API Gateway, EC2 in ASG dietro load balancer; per l'esercizio girano in locale (Vite + NestJS sul laptop, proxy `/api`).
+- **Postgres**: lo schema prevede RDS Proxy; per l'esercizio l'accesso è diretto (istanza pubblica, trade-off documentato in `infrastructure/readme.md`).
+- **Provisioning**: lo schema non mostra il gate di onboarding (claim certificate, template fleet, Lambda hook): è implementato e attivo, vedi `infrastructure/readme.md`.
+
 ## Percorso di sviluppo
 
 | Sprint | Tema | Dettaglio e decisioni |
