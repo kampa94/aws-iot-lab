@@ -44,9 +44,10 @@ export class OnboardService {
     }
 
     /**
-     * Self-service reservation: a user can reserve a pending row for
-     * themselves; repeated calls by the same user and already-claimed rows
-     * owned by that user are idempotent.
+     * Self-service redemption: a user can reserve a pending row for
+     * themselves and take over a claimed row that has no owner. Repeated
+     * calls by the same user are idempotent and rewrite device_ownership, so
+     * a missing or stale ownership row is compacted back.
      */
     public async claimForUser(
         deviceIdValue: unknown,
@@ -59,6 +60,7 @@ export class OnboardService {
         }
         if (row.status === "claimed") {
             if (row.owner === userSub) {
+                await this.store.linkOwnership(deviceId, userSub);
                 return row;
             }
             throw new ForbiddenException("The device is already activated.");

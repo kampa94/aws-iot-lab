@@ -18,7 +18,9 @@ import {
     type OnboardDbRow,
     type OnboardRow,
     SELECT_ONBOARD_DEVICE_SQL,
+    TAKEOVER_ONBOARD_SQL,
     toOnboardRow,
+    UPSERT_DEVICE_OWNERSHIP_SQL,
     SELECT_ONBOARD_SQL,
 } from "../lib/onboard";
 import type {OnboardStore} from "./onboard-store";
@@ -111,6 +113,16 @@ export class PgOnboardStore implements OnboardStore, OnModuleInit {
         if (claimed !== undefined) {
             return toOnboardRow(claimed);
         }
+        let takeover: PgQueryResultLike;
+        try {
+            takeover = await pool.query(TAKEOVER_ONBOARD_SQL, [deviceId, userSub]);
+        } catch (error: unknown) {
+            this.throwUnavailable("claim", error);
+        }
+        const taken = takeover.rows[0] as OnboardDbRow | undefined;
+        if (taken !== undefined) {
+            return toOnboardRow(taken);
+        }
         let existing: PgQueryResultLike;
         try {
             existing = await pool.query(SELECT_ONBOARD_DEVICE_SQL, [deviceId]);
@@ -119,6 +131,19 @@ export class PgOnboardStore implements OnboardStore, OnModuleInit {
         }
         const raw = existing.rows[0] as OnboardDbRow | undefined;
         return raw === undefined ? undefined : toOnboardRow(raw);
+    }
+
+    public async linkOwnership(
+        deviceId: string,
+        userSub: string,
+    ): Promise<void> {
+        const pool = await this.pgPool.getPool();
+        await this.ensureMigrated();
+        try {
+            await pool.query(UPSERT_DEVICE_OWNERSHIP_SQL, [deviceId, userSub]);
+        } catch (error: unknown) {
+            this.throwUnavailable("upsert", error);
+        }
     }
 
     private ensureMigrated(): Promise<void> {

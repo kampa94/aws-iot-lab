@@ -66,7 +66,7 @@ async function claim(): Promise<void> {
     }
     claimDeviceId.value = "";
     showClaimNotice(
-        `Macchina riservata: ${result.data.deviceId}. Il provisioning della macchina la collegherà al tuo account.`,
+        `Macchina riscattata: ${result.data.deviceId}.`,
         false,
     );
 }

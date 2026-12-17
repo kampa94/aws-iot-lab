@@ -51,6 +51,33 @@ export const CLAIM_ONBOARD_SQL =
     + "AND (owner IS NULL OR owner = $2) "
     + "RETURNING device_id, status, owner, created_at, claimed_at";
 
+/**
+ * Takes over an already-claimed row that has no owner, in one statement:
+ * the CTE claims the row and the INSERT copies the owner into
+ * device_ownership. ON CONFLICT replaces a stale ownership row left by a
+ * previous reset, so a reprovisioned device keeps a single ownership row.
+ * The trailing SELECT returns the updated row; no row means no takeover.
+ */
+export const TAKEOVER_ONBOARD_SQL =
+    "WITH claimed AS ("
+    + "UPDATE onboard_list SET owner = $2 "
+    + "WHERE device_id = $1 AND status = 'claimed' AND owner IS NULL "
+    + "RETURNING device_id, status, owner, created_at, claimed_at"
+    + "), ownership AS ("
+    + "INSERT INTO device_ownership (device_id, user_sub) "
+    + "SELECT device_id, $2 FROM claimed "
+    + "ON CONFLICT (device_id) DO UPDATE "
+    + "SET user_sub = EXCLUDED.user_sub, updated_at = now() "
+    + "RETURNING device_id"
+    + ") "
+    + "SELECT device_id, status, owner, created_at, claimed_at FROM claimed";
+
+/** Rewrites device_ownership for an already owned row; idempotent. */
+export const UPSERT_DEVICE_OWNERSHIP_SQL =
+    "INSERT INTO device_ownership (device_id, user_sub) VALUES ($1, $2) "
+    + "ON CONFLICT (device_id) DO UPDATE SET "
+    + "user_sub = EXCLUDED.user_sub, updated_at = now()";
+
 export const SELECT_ONBOARD_DEVICE_SQL =
     "SELECT device_id, status, owner, created_at, claimed_at "
     + "FROM onboard_list WHERE device_id = $1";

@@ -26,7 +26,9 @@ import {
     parseOnboardDeviceId,
     parseOnboardSecret,
     SELECT_ONBOARD_DEVICE_SQL,
+    TAKEOVER_ONBOARD_SQL,
     toOnboardRow,
+    UPSERT_DEVICE_OWNERSHIP_SQL,
 } from "../src/lib/onboard";
 import {OnboardService} from "../src/onboard/onboard.service";
 import type {OnboardStore} from "../src/onboard/onboard-store";
@@ -250,6 +252,7 @@ function stubStore(overrides: Partial<OnboardStore>): OnboardStore {
         list: async () => [pendingRow],
         remove: async () => true,
         claim: async () => undefined,
+        linkOwnership: async () => undefined,
         ...overrides,
     };
 }
@@ -300,6 +303,7 @@ test("OnboardService maps missing devices to 404 and conflicts to 409", async ()
 
 test("OnboardService claimForUser reserves rows and maps failures", async () => {
     const calls: {deviceId: string; userSub: string}[] = [];
+    const linked: {deviceId: string; userSub: string}[] = [];
     const reserving = new OnboardService(
         stubStore({
             claim: async (deviceId: string, userSub: string) => {
@@ -359,6 +363,9 @@ test("OnboardService claimForUser reserves rows and maps failures", async () => 
                 status: "claimed",
                 owner: ownerSub,
             }),
+            linkOwnership: async (deviceId: string, userSub: string) => {
+                linked.push({deviceId, userSub});
+            },
         }),
     );
     assert.deepEqual(await claimedOwn.claimForUser("device-001", ownerSub), {
@@ -366,6 +373,7 @@ test("OnboardService claimForUser reserves rows and maps failures", async () => 
         status: "claimed",
         owner: ownerSub,
     });
+    assert.deepEqual(linked, [{deviceId: "device-001", userSub: ownerSub}]);
 
     const claimedOther = new OnboardService(
         stubStore({
@@ -577,6 +585,9 @@ test("PgOnboardStore claims pending rows and reads rows when the claim matches n
         if (sql === CLAIM_ONBOARD_SQL) {
             return resultWith([]);
         }
+        if (sql === TAKEOVER_ONBOARD_SQL) {
+            return resultWith([]);
+        }
         assert.equal(sql, SELECT_ONBOARD_DEVICE_SQL);
         return resultWith([
             {
@@ -598,13 +609,16 @@ test("PgOnboardStore claims pending rows and reads rows when the claim matches n
         createdAt: "2026-12-11T10:00:00.000Z",
         claimedAt: "2026-12-11T11:00:00.000Z",
     });
-    assert.deepEqual(existingPool.queries[4]?.values, ["device-001"]);
+    assert.deepEqual(existingPool.queries[5]?.values, ["device-001"]);
 
     const missingPool = new FakePool((sql) => {
         if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
             return resultWith([]);
         }
         if (sql === CLAIM_ONBOARD_SQL) {
+            return resultWith([]);
+        }
+        if (sql === TAKEOVER_ONBOARD_SQL) {
             return resultWith([]);
         }
         assert.equal(sql, SELECT_ONBOARD_DEVICE_SQL);
@@ -614,6 +628,74 @@ test("PgOnboardStore claims pending rows and reads rows when the claim matches n
         new FakePgPoolService(baseConfiguration, missingPool, secret),
     );
     assert.equal(await missingStore.claim("device-404", ownerSub), undefined);
+});
+
+test("PgOnboardStore takes over a claimed row without owner in one statement", async () => {
+    const pool = new FakePool((sql) => {
+        if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
+            return resultWith([]);
+        }
+        if (sql === CLAIM_ONBOARD_SQL) {
+            return resultWith([]);
+        }
+        assert.equal(sql, TAKEOVER_ONBOARD_SQL);
+        return resultWith([
+            {
+                device_id: "device-001",
+                status: "claimed",
+                owner: ownerSub,
+                created_at: createdAt,
+                claimed_at: claimedAt,
+            },
+        ]);
+    });
+    const store = new PgOnboardStore(new FakePgPoolService(baseConfiguration, pool, secret));
+    assert.deepEqual(await store.claim("device-001", ownerSub), {
+        deviceId: "device-001",
+        status: "claimed",
+        owner: ownerSub,
+        createdAt: "2026-12-11T10:00:00.000Z",
+        claimedAt: "2026-12-11T11:00:00.000Z",
+    });
+    assert.deepEqual(pool.queries[4]?.values, ["device-001", ownerSub]);
+    assert.equal(pool.queries.length, 5);
+    assert.match(
+        TAKEOVER_ONBOARD_SQL,
+        /^WITH claimed AS \(UPDATE onboard_list SET owner = \$2 WHERE device_id = \$1 AND status = 'claimed' AND owner IS NULL RETURNING/,
+    );
+    assert.ok(TAKEOVER_ONBOARD_SQL.includes("INSERT INTO device_ownership (device_id, user_sub)"));
+    assert.ok(TAKEOVER_ONBOARD_SQL.includes("ON CONFLICT (device_id) DO UPDATE SET user_sub = EXCLUDED.user_sub, updated_at = now()"));
+});
+
+test("PgOnboardStore.linkOwnership upserts device_ownership and maps failures", async () => {
+    const pool = new FakePool((sql) => {
+        if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
+            return resultWith([]);
+        }
+        assert.equal(sql, UPSERT_DEVICE_OWNERSHIP_SQL);
+        return resultWith([], 1);
+    });
+    const store = new PgOnboardStore(new FakePgPoolService(baseConfiguration, pool, secret));
+    await store.linkOwnership("device-001", ownerSub);
+    assert.deepEqual(pool.queries[3]?.values, ["device-001", ownerSub]);
+    assert.match(UPSERT_DEVICE_OWNERSHIP_SQL, /ON CONFLICT \(device_id\) DO UPDATE SET user_sub = EXCLUDED\.user_sub, updated_at = now\(\)/);
+
+    const failing = new PgOnboardStore(
+        new FakePgPoolService(
+            baseConfiguration,
+            new FakePool((sql) => {
+                if (sql === "SELECT 1" || sql === ONBOARD_TABLE_SQL || sql === ONBOARD_OWNER_COLUMN_SQL) {
+                    return resultWith([]);
+                }
+                throw new Error("connection refused");
+            }),
+            secret,
+        ),
+    );
+    await assert.rejects(
+        () => failing.linkOwnership("device-001", ownerSub),
+        ServiceUnavailableException,
+    );
 });
 
 test("PgOnboardStore reports deletions through a boolean", async () => {

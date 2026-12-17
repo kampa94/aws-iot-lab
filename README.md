@@ -35,8 +35,7 @@ Il mio ipotetico cliente vuole queste funzionalità:
 
 ### Assegnazione macchine all'utente
 
-L'utente registrato inserisce l'identificatore della macchina per ottenerla.
-Se l'identificatore è presente nella lista onboard, la riga viene riservata e al provisioning la macchina diventa sua (ownership in `device_ownership`).
+L'utente registrato inserisce l'identificatore della macchina per riscattarla, in qualsiasi momento: prima che la macchina vada online (la riga pending viene riservata e l'ownership nasce al provisioning) oppure dopo (la macchina già provisionata senza intestatario passa a lui). Una macchina riscattata da un altro utente non è ottenibile; l'assegnazione resta comunque possibile da admin.
 
 Nota per un ambiente di produzione: l'identificatore non è un nome scelto dall'utente, ma un id univoco della macchina, ad esempio quello stampato su un QR code apposto sul corpo della macchina; l'utente lo scansiona o lo digita, il flusso non cambia.
 
