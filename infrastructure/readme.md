@@ -10,10 +10,13 @@ istanza Postgres, user pool Cognito e i secret in Secrets Manager.
 ```text
 infrastructure/
 ├── main.tf          # Provider, required versions, data sources (caller identity, endpoint IoT)
-├── variables.tf     # Input: region, project, telemetry_ttl_days, cognito_admin_email
-├── outputs.tf      # Endpoint IoT, claim certificate, nomi tabelle, ARN secret, id Cognito
-├── iot.tf           # Claim certificate/policy, template fleet, role, hook binding, topic rule
-├── dynamodb.tf      # Tabella telemetria e ruolo di scrittura della topic rule
+├── locals.tf        # Valori condivisi: ARN IoT, nome template, credenziali DB, assume-role policy
+├── variables.tf     # Input: region, project, TTL, admin email, engine/class RDS, runtime/timeout Lambda
+├── outputs.tf       # Endpoint IoT, claim certificate, nomi tabelle, ARN secret, id Cognito
+├── iot-claim.tf     # Claim certificate/policy e attachment
+├── iot-provisioning.tf  # Template fleet, ruolo e hook binding
+├── iot-topic-rule.tf    # Topic rule telemetria, ruolo writer, DLQ SQS
+├── dynamodb.tf      # Tabella telemetria
 ├── rds.tf           # Istanza Postgres onboard, secret, security group, subnet group
 ├── lambda.tf        # Lambda onboard-hook, zip, ruolo, permission IoT
 ├── cognito.tf       # User pool, client, gruppi, admin seed, secret credenziali
@@ -51,12 +54,16 @@ terraform apply
 | `project` | `nexpressed` | Prefisso dei nomi delle risorse e namespace metriche. |
 | `telemetry_ttl_days` | `30` | Giorni di TTL della telemetria, usati dalla topic rule per calcolare `expiresAt`. |
 | `cognito_admin_email` | `admin@nexpressed.local` | Email dell'utente admin seed, anche username del secret. |
+| `rds_engine_version` | `16.16` | Versione engine PostgreSQL dell'istanza onboard. |
+| `rds_instance_class` | `db.t4g.micro` | Instance class dell'istanza onboard. |
+| `lambda_runtime` | `nodejs22.x` | Runtime della Lambda onboard-hook. |
+| `lambda_timeout` | `10` | Timeout in secondi della Lambda onboard-hook. |
 
 Nessun `.tfvars` nel repository: i default sono pensati per l'esercizio.
 
 ## Inventario risorse
 
-### IoT Core (`iot.tf`)
+### IoT Core (`iot-claim.tf`, `iot-provisioning.tf`, `iot-topic-rule.tf`)
 
 | Risorsa | Nome | Scopo |
 | --- | --- | --- |
@@ -66,7 +73,8 @@ Nessun `.tfvars` nel repository: i default sono pensati per l'esercizio.
 | `aws_iam_role.iot_provisioning` | `nexpressed-iot-provisioning` | Provisioning role assunto da `iot.amazonaws.com`. |
 | `aws_iam_role_policy_attachment.iot_provisioning` | `service-role/AWSIoTThingsRegistration` | Policy gestita per registrare thing e certificati. |
 | `aws_iot_provisioning_template.fleet` | `nexpressed-fleet-provisioning` | Template `FLEET_PROVISIONING`, parametro `ThingName`, policy inline, hook. |
-| `aws_iot_topic_rule.telemetry_to_dynamodb` | `nexpressed_telemetry_to_dynamodb` | `FROM 'devices/+/telemetry'` → `PutItem` su DynamoDB + metriche CloudWatch. |
+| `aws_iot_topic_rule.telemetry_to_dynamodb` | `nexpressed_telemetry_to_dynamodb` | `FROM 'devices/+/telemetry'` → `PutItem` su DynamoDB + metriche CloudWatch, error action sulla DLQ SQS. |
+| `aws_sqs_queue.telemetry_dlq` | `nexpressed-telemetry-dlq` | DLQ delle scritture fallite della topic rule. |
 
 La claim policy consente solo `iot:Connect` e publish/receive/subscribe sui
 topic `$aws/certificates/create/json` e
@@ -81,13 +89,13 @@ provisionati prima dell'estensione ai topic shadow mantengono la policy
 originale e richiedono la policy addendum `nexpressed-shadow-addendum`
 attaccata via CLI.
 
-### DynamoDB (`dynamodb.tf`)
+### DynamoDB (`dynamodb.tf`, ruolo in `iot-topic-rule.tf`)
 
 | Risorsa | Nome | Scopo |
 | --- | --- | --- |
 | `aws_dynamodb_table.telemetry` | `nexpressed-telemetry` | Chiavi `deviceId` (S) + `timestamp` (S), `PAY_PER_REQUEST`, TTL su `expiresAt`. |
 | `aws_iam_role.iot_dynamodb_writer` | `nexpressed-iot-dynamodb-writer` | Assunto dalla topic rule. |
-| `aws_iam_role_policy.iot_dynamodb_writer` | `nexpressed-iot-dynamodb-writer` | Solo `dynamodb:PutItem` sulla tabella e `cloudwatch:PutMetricData`. |
+| `aws_iam_role_policy.iot_dynamodb_writer` | `nexpressed-iot-dynamodb-writer` | `dynamodb:PutItem` sulla tabella, `cloudwatch:PutMetricData`, `sqs:SendMessage` sulla DLQ. |
 
 `expiresAt` non è scritto dai device: lo calcola la topic rule con
 `floor(time_to_epoch(timestamp, "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'") / 1000) +
@@ -98,12 +106,12 @@ telemetry_ttl_days * 86400`.
 | Risorsa | Nome | Scopo |
 | --- | --- | --- |
 | `random_password.onboard_db_master` | — | Password master, 32 caratteri. |
-| `aws_secretsmanager_secret.onboard_db` | `nexpressed/onboard-db` | Credenziali RDS in JSON: `username`, `password`, `host`, `port`, `dbname`. |
+| `aws_secretsmanager_secret.onboard_db` | `${var.project}/onboard-db` (`nexpressed/onboard-db`) | Credenziali RDS in JSON: `username`, `password`, `host`, `port`, `dbname`. |
 | `aws_secretsmanager_secret_version.onboard_db` | — | Valorizza il secret. |
 | `aws_db_subnet_group.onboard` | `nexpressed-onboard` | Subnet della VPC default. |
 | `aws_security_group.onboard_db` | `nexpressed-onboard-db` | Ingresso tcp `5432` da `0.0.0.0/0`. |
 | `aws_vpc_security_group_ingress_rule.onboard_db_from_internet` | — | La regola di ingresso sopra. |
-| `aws_db_instance.onboard` | `nexpressed-onboard` | Postgres `16.16`, `db.t4g.micro`, storage `gp3` 20 GB, database `onboard`, utente `nexpressed_app`, storage criptato, pubblico. |
+| `aws_db_instance.onboard` | `nexpressed-onboard` | Postgres `var.rds_engine_version` (`16.16`), `var.rds_instance_class` (`db.t4g.micro`), storage `gp3` 20 GB, database `onboard`, utente `nexpressed_app`, storage criptato, pubblico. |
 
 ### Cognito (`cognito.tf`)
 
@@ -130,7 +138,7 @@ login Cognito risponde con il challenge `NEW_PASSWORD_REQUIRED`.
 | `aws_iam_role.onboard_hook` | `nexpressed-onboard-hook` | Ruolo di esecuzione. |
 | `aws_iam_role_policy_attachment.onboard_hook_logs` | `service-role/AWSLambdaBasicExecutionRole` | Log base. |
 | `aws_iam_role_policy.onboard_hook_secrets` | `read-onboard-db-secret` | Solo `secretsmanager:GetSecretValue` sul secret onboard. |
-| `aws_lambda_function.onboard_hook` | `nexpressed-onboard-hook` | `nodejs22.x`, handler `index.handler`, 256 MB, timeout 10 s, env `SECRET_ARN` + `DBNAME=onboard`. |
+| `aws_lambda_function.onboard_hook` | `nexpressed-onboard-hook` | `var.lambda_runtime` (`nodejs22.x`), handler `index.handler`, 256 MB, `var.lambda_timeout` (10 s), env `SECRET_ARN` + `DBNAME=onboard`. |
 | `aws_lambda_permission.onboard_hook` | `AllowIoTFleetProvisioning` | Invocazione da `iot.amazonaws.com`. |
 
 Il timeout è 10 s ma IoT abbandona l'hook dopo ~5 s: oltre quel tempo il
@@ -174,6 +182,9 @@ Dipendenze non ovvie tra le risorse:
 | `onboard_db_secret_arn` | ARN del secret `nexpressed/onboard-db`. |
 | `cognito_user_pool_id` / `cognito_client_id` | Id del pool e del client. |
 | `cognito_admin_password_secret_arn` | Secret con le credenziali dell'admin seed. |
+| `onboard_db_port` | Porta dell'istanza RDS onboard. |
+| `cognito_group_names` | Nomi dei gruppi Cognito `admins` e `users`. |
+| `claim_certificate_id` | Id del claim certificate usato dal fleet provisioning. |
 
 ```bash
 terraform output -raw iot_endpoint

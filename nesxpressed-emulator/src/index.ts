@@ -47,8 +47,13 @@ export async function startCli(
   const writeOut = options.writeOut ?? defaultWriteOut;
   const writeErr = options.writeErr ?? defaultWriteErr;
   const rawArgs = argv.slice(2);
-  const { configurationPath, remainingArgs } =
+  const { configurationPath, configurationError, remainingArgs } =
     extractConfigurationOption(rawArgs);
+
+  if (configurationError !== undefined) {
+    writeErr(formatNesxpressedError(configurationError));
+    return 1;
+  }
 
   if (needsStaticParsing(remainingArgs)) {
     return await runProgram(

@@ -220,6 +220,7 @@ function buildProgram(
 /** Pre-parsed global configuration option and the arguments left for commands. */
 export interface ConfigurationOptionResult {
   readonly configurationPath: string | undefined;
+  readonly configurationError: string | undefined;
   readonly remainingArgs: string[];
 }
 
@@ -231,7 +232,9 @@ export function extractConfigurationOption(
   args: string[],
 ): ConfigurationOptionResult {
   let configurationPath: string | undefined;
+  let configurationError: string | undefined;
   const remainingArgs: string[] = [];
+  const missingArgument = "option '--config <path>' argument missing";
 
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
@@ -244,8 +247,8 @@ export function extractConfigurationOption(
     }
     if (argument === "--config") {
       const value = args[index + 1];
-      if (value === undefined) {
-        remainingArgs.push(argument);
+      if (value === undefined || value.startsWith("-")) {
+        configurationError ??= missingArgument;
       } else {
         configurationPath = value;
         index += 1;
@@ -253,13 +256,18 @@ export function extractConfigurationOption(
       continue;
     }
     if (argument.startsWith("--config=")) {
-      configurationPath = argument.slice("--config=".length);
+      const value = argument.slice("--config=".length);
+      if (value.length === 0) {
+        configurationError ??= missingArgument;
+      } else {
+        configurationPath = value;
+      }
       continue;
     }
     remainingArgs.push(argument);
   }
 
-  return { configurationPath, remainingArgs };
+  return { configurationPath, configurationError, remainingArgs };
 }
 
 /** Creates the runtime Commander program with injected handlers. */

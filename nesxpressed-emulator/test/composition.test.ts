@@ -143,6 +143,22 @@ test("help and version tolerate and forward the --config option", async () => {
   }
 });
 
+test("missing or empty --config argument is rejected before composition", async () => {
+  for (const args of [
+    ["--config"],
+    ["--config", "--help"],
+    ["--config=", "status"],
+  ]) {
+    const result = await runOneShot(args);
+
+    assert.equal(result.code, 1);
+    assert.equal(
+      result.stderr,
+      "nesxpressed: option '--config <path>' argument missing\n",
+    );
+  }
+});
+
 test("interactive mode starts when only --config is present", async () => {
   await withProjectConfigInConsoleMode(async (path) => {
     const input = new PassThrough();
