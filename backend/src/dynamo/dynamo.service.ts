@@ -1,16 +1,31 @@
 import {DescribeTableCommand, DynamoDBClient} from "@aws-sdk/client-dynamodb";
 import {DynamoDBDocumentClient, QueryCommand} from "@aws-sdk/lib-dynamodb";
-import {Inject, Injectable, Logger, ServiceUnavailableException,} from "@nestjs/common";
+import {Inject, Injectable, Logger,} from "@nestjs/common";
 
 import {BACKEND_CONFIGURATION, BackendConfiguration,} from "../config/configuration";
+import {createUnavailableThrower} from "../lib/errors";
 import type {Page} from "../lib/paginate";
 import type {QueryKey, QueryParameters, TelemetryItem,} from "../lib/query-params";
+
+/** DynamoDB is unreachable or not permitted: HTTP layer answers 503. */
+export class DynamoError extends Error {
+    public readonly code = "DYNAMO_UNAVAILABLE";
+
+    public constructor(message: string) {
+        super(message);
+        this.name = "DynamoError";
+    }
+}
 
 @Injectable()
 export class DynamoService {
     private readonly logger = new Logger(DynamoService.name);
     private readonly tableName: string;
     private readonly documentClient: DynamoDBDocumentClient;
+    private readonly throwUnavailable: (
+        operation: string,
+        error: unknown,
+    ) => never;
 
     public constructor(
         @Inject(BACKEND_CONFIGURATION) configuration: BackendConfiguration,
@@ -18,6 +33,13 @@ export class DynamoService {
         this.tableName = configuration.telemetryTable;
         const client = new DynamoDBClient({region: configuration.region});
         this.documentClient = DynamoDBDocumentClient.from(client);
+        this.throwUnavailable = createUnavailableThrower(
+            this.logger,
+            "DynamoDB",
+            (operation) => new DynamoError(
+                `Telemetry storage is unavailable: DynamoDB ${operation} failed.`,
+            ),
+        );
     }
 
     public async describeTable(): Promise<void> {
@@ -44,15 +66,5 @@ export class DynamoService {
         } catch (error: unknown) {
             this.throwUnavailable("Query", error);
         }
-    }
-
-    private throwUnavailable(operation: string, error: unknown): never {
-        const name = error instanceof Error ? error.name : "UnknownError";
-        const message =
-            error instanceof Error ? error.message : "A non-error value was thrown.";
-        this.logger.error(`DynamoDB ${operation} failed (${name}): ${message}`);
-        throw new ServiceUnavailableException(
-            `Telemetry storage is unavailable: DynamoDB ${operation} failed.`,
-        );
     }
 }

@@ -1,7 +1,17 @@
-import {BadRequestException, Inject, Injectable,} from "@nestjs/common";
+import {
+    BadRequestException,
+    Inject,
+    Injectable,
+    ServiceUnavailableException,
+} from "@nestjs/common";
 
-import {parseDeviceId, ValidationError} from "../lib/validate";
-import {OWNERSHIP_STORE, type OwnershipStore,} from "./ownership-store";
+import {validateRequest} from "../lib/http-validation";
+import {parseDeviceId} from "../lib/validate";
+import {
+    OWNERSHIP_STORE,
+    type OwnershipStore,
+    OwnershipStoreError,
+} from "./ownership-store";
 
 export interface DeviceOwner {
     readonly deviceId: string;
@@ -16,7 +26,8 @@ export class OwnershipService {
     }
 
     public async getOwner(deviceIdValue: unknown): Promise<string | undefined> {
-        return this.store.getOwner(this.parseDeviceId(deviceIdValue));
+        const deviceId = validateRequest(() => parseDeviceId(deviceIdValue));
+        return this.call(() => this.store.getOwner(deviceId));
     }
 
     /** Upsert: a device has one owner; admins can assign or reassign it. */
@@ -24,25 +35,15 @@ export class OwnershipService {
         deviceIdValue: unknown,
         userSubValue: unknown,
     ): Promise<DeviceOwner> {
-        const deviceId = this.parseDeviceId(deviceIdValue);
+        const deviceId = validateRequest(() => parseDeviceId(deviceIdValue));
         const userSub = this.parseUserSub(userSubValue);
-        await this.store.setOwner(deviceId, userSub);
+        await this.call(() => this.store.setOwner(deviceId, userSub));
         return {deviceId, owner: userSub};
     }
 
     public async listOwnedDevices(userSubValue: unknown): Promise<string[]> {
-        return this.store.listOwnedDevices(this.parseUserSub(userSubValue));
-    }
-
-    private parseDeviceId(deviceIdValue: unknown): string {
-        try {
-            return parseDeviceId(deviceIdValue);
-        } catch (error: unknown) {
-            if (error instanceof ValidationError) {
-                throw new BadRequestException(error.message);
-            }
-            throw error;
-        }
+        const userSub = this.parseUserSub(userSubValue);
+        return this.call(() => this.store.listOwnedDevices(userSub));
     }
 
     private parseUserSub(userSubValue: unknown): string {
@@ -50,5 +51,21 @@ export class OwnershipService {
             throw new BadRequestException("userSub must be a non-empty string.");
         }
         return userSubValue.trim();
+    }
+
+    private async call<Value>(operation: () => Promise<Value>): Promise<Value> {
+        try {
+            return await operation();
+        } catch (error: unknown) {
+            return this.translate(error);
+        }
+    }
+
+    /** Single translation point from the ownership store errors to HTTP. */
+    private translate(error: unknown): never {
+        if (error instanceof OwnershipStoreError) {
+            throw new ServiceUnavailableException(error.message);
+        }
+        throw error;
     }
 }

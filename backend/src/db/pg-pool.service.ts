@@ -5,14 +5,24 @@ import {
     Logger,
     OnModuleDestroy,
     OnModuleInit,
-    ServiceUnavailableException,
 } from "@nestjs/common";
 import pg from "pg";
 
 import {BACKEND_CONFIGURATION, BackendConfiguration,} from "../config/configuration";
+import {createUnavailableThrower, errorMessage,} from "../lib/errors";
 import {type OnboardSecret, parseOnboardSecret} from "../lib/onboard";
 
 export const PG_POOL = Symbol("PG_POOL");
+
+/** Postgres or Secrets Manager is unavailable: HTTP layer answers 503. */
+export class PgPoolError extends Error {
+    public readonly code = "PG_POOL_UNAVAILABLE";
+
+    public constructor(message: string) {
+        super(message);
+        this.name = "PgPoolError";
+    }
+}
 
 export interface PgQueryResultLike {
     readonly rows: unknown[];
@@ -35,11 +45,22 @@ export class PgPoolService implements OnModuleInit, OnModuleDestroy {
     private pool: PgPoolLike | undefined;
     private ready: Promise<PgPoolLike> | undefined;
     private secret: Promise<OnboardSecret> | undefined;
+    private readonly throwUnavailable: (
+        operation: string,
+        error: unknown,
+    ) => never;
 
     public constructor(
         @Inject(BACKEND_CONFIGURATION)
         private readonly configuration: BackendConfiguration,
     ) {
+        this.throwUnavailable = createUnavailableThrower(
+            this.logger,
+            "Onboard DB",
+            (operation) => new PgPoolError(
+                `Onboard DB storage is unavailable: Postgres ${operation} failed.`,
+            ),
+        );
     }
 
     /** Warms the pool at bootstrap. A failure only degrades the DB-backed APIs. */
@@ -47,9 +68,9 @@ export class PgPoolService implements OnModuleInit, OnModuleDestroy {
         try {
             await this.getPool();
         } catch (error: unknown) {
-            const message =
-                error instanceof Error ? error.message : "A non-error value was thrown.";
-            this.logger.warn(`Onboard DB pool startup degraded: ${message}`);
+            this.logger.warn(
+                `Onboard DB pool startup degraded: ${errorMessage(error)}`,
+            );
         }
     }
 
@@ -63,9 +84,9 @@ export class PgPoolService implements OnModuleInit, OnModuleDestroy {
         try {
             await pool.end();
         } catch (error: unknown) {
-            const message =
-                error instanceof Error ? error.message : "A non-error value was thrown.";
-            this.logger.warn(`Onboard DB pool shutdown failed: ${message}`);
+            this.logger.warn(
+                `Onboard DB pool shutdown failed: ${errorMessage(error)}`,
+            );
         }
     }
 
@@ -124,7 +145,7 @@ export class PgPoolService implements OnModuleInit, OnModuleDestroy {
     private async initialize(): Promise<PgPoolLike> {
         const secretArn = this.configuration.onboardSecretArn;
         if (secretArn === undefined) {
-            throw new ServiceUnavailableException(
+            throw new PgPoolError(
                 "Onboard DB API is disabled: ONBOARD_DB_SECRET_ARN is not configured.",
             );
         }
@@ -133,20 +154,10 @@ export class PgPoolService implements OnModuleInit, OnModuleDestroy {
             await pool.query("SELECT 1");
             return pool;
         } catch (error: unknown) {
-            if (error instanceof ServiceUnavailableException) {
+            if (error instanceof PgPoolError) {
                 throw error;
             }
             this.throwUnavailable("initialization", error);
         }
-    }
-
-    private throwUnavailable(operation: string, error: unknown): never {
-        const name = error instanceof Error ? error.name : "UnknownError";
-        const message =
-            error instanceof Error ? error.message : "A non-error value was thrown.";
-        this.logger.error(`Onboard DB ${operation} failed (${name}): ${message}`);
-        throw new ServiceUnavailableException(
-            `Onboard DB storage is unavailable: Postgres ${operation} failed.`,
-        );
     }
 }

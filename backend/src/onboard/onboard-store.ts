@@ -2,6 +2,26 @@ import type {OnboardRow} from "../lib/onboard";
 
 export const ONBOARD_STORE = Symbol("ONBOARD_STORE");
 
+/** Postgres is unreachable or the secret is missing: HTTP layer answers 503. */
+export class OnboardStoreError extends Error {
+    public readonly code = "ONBOARD_UNAVAILABLE";
+
+    public constructor(message: string) {
+        super(message);
+        this.name = "OnboardStoreError";
+    }
+}
+
+/** The device is already on the onboard list: HTTP layer answers 409. */
+export class OnboardConflictError extends Error {
+    public readonly code = "ONBOARD_CONFLICT";
+
+    public constructor(message: string) {
+        super(message);
+        this.name = "OnboardConflictError";
+    }
+}
+
 export interface OnboardStore {
     insert(deviceId: string, owner: string | null): Promise<OnboardRow>;
     list(): Promise<OnboardRow[]>;

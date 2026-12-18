@@ -1,5 +1,15 @@
 export const OWNERSHIP_STORE = Symbol("OWNERSHIP_STORE");
 
+/** Postgres is unreachable or the secret is missing: HTTP layer answers 503. */
+export class OwnershipStoreError extends Error {
+    public readonly code = "OWNERSHIP_UNAVAILABLE";
+
+    public constructor(message: string) {
+        super(message);
+        this.name = "OwnershipStoreError";
+    }
+}
+
 export const SELECT_OWNERSHIP_SQL =
     "SELECT user_sub FROM device_ownership WHERE device_id = $1";
 

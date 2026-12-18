@@ -46,7 +46,7 @@ export class OnboardController {
     }
 
     @Get()
-    public list(): Promise<{ items: OnboardRow[] }> {
+    public list(): Promise<OnboardRow[]> {
         return this.onboard.list();
     }
 

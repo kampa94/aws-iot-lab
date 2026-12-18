@@ -2,6 +2,7 @@ import {IoTClient, ListThingsCommand} from "@aws-sdk/client-iot";
 import {Inject, Injectable, Logger} from "@nestjs/common";
 
 import {BACKEND_CONFIGURATION, BackendConfiguration,} from "../config/configuration";
+import {logError} from "../lib/errors";
 
 /** Normalized thing entry returned to the API layer. */
 export interface DeviceSummaryEntry {
@@ -62,12 +63,7 @@ export class IotDevicesClient implements DevicesClient {
             } while (nextToken !== undefined);
             return items;
         } catch (error: unknown) {
-            const name = error instanceof Error ? error.name : "UnknownError";
-            const message =
-                error instanceof Error
-                    ? error.message
-                    : "A non-error value was thrown.";
-            this.logger.error(`IoT ListThings failed (${name}): ${message}`);
+            logError(this.logger, "IoT ListThings", error);
             throw new DevicesError(
                 "Devices list is unavailable: IoT ListThings failed.",
             );

@@ -85,8 +85,9 @@ Secrets Manager mockati; non richiedono credenziali AWS né un database.
 
 ## Autenticazione
 
-Non esiste più una chiave statica: tutte le rotte tranne `/health` e `/auth/*`
-richiedono un JWT Cognito nell'header `Authorization: Bearer <idToken>`.
+Non esiste più una chiave statica: tutte le rotte tranne `/health`,
+`/health/details` e `/auth/*` richiedono un JWT Cognito nell'header
+`Authorization: Bearer <idToken>`.
 Il token è l'**id token** restituito dal login. Il backend lo verifica con
 `aws-jwt-verify` (firma JWKS, issuer e clientId del pool) e attacca alla
 richiesta `user = {sub, email, groups}`, dove `groups` viene dal claim
@@ -180,15 +181,16 @@ proprietario, un utente può averne più di una. La riga nasce in due modi:
 
 ## API
 
-Tutte le rotte dati richiedono `Authorization: Bearer <idToken>`; `/health` e
-`/auth/*` sono pubbliche. Nei due endpoint su finestra temporale `from` e `to`
+Tutte le rotte dati richiedono `Authorization: Bearer <idToken>`; `/health`,
+`/health/details` e `/auth/*` sono pubbliche. Nei due endpoint su finestra temporale `from` e `to`
 sono obbligatori e devono essere date ISO 8601; sono ammessi anche offset e
 valori date-only. Prima della query ogni data viene normalizzata in UTC con
 millisecondi e suffisso `Z`. È richiesto `from <= to`.
 
 ### Health
 
-Esegue `DescribeTable` come sonda di raggiungibilità della tabella. Pubblica.
+`GET /health` è la sonda di liveness: non tocca dipendenze, quindi resta
+verde finché il processo backend è vivo. Pubblica.
 
 ```bash
 curl -s http://localhost:3000/health
@@ -199,6 +201,26 @@ Risposta positiva:
 ```json
 { "status": "ok" }
 ```
+
+Le dipendenze si verificano con `GET /health/details`, pubblica come `/health`;
+la prima verifica è `DescribeTable` su DynamoDB. Un errore della sonda risponde
+503 con il messaggio della dipendenza non raggiungibile.
+
+```bash
+curl -s http://localhost:3000/health/details
+```
+
+Risposta positiva:
+
+```json
+{ "status": "ok", "checks": { "dynamodb": "ok" } }
+```
+
+### Prefisso `/devices` condiviso
+
+Le rotte `/devices` sono servite da tre controller separati: device, telemetry
+e shadow. Sono tre domini con guardie proprie (ownership, telemetria, shadow);
+il prefisso REST condiviso è deliberato e i controller non vanno fusi.
 
 ### Elenco device
 
@@ -349,7 +371,7 @@ Risposta 201 (`owner` è il sub Cognito, `null` se omesso):
 }
 ```
 
-Elenca le righe, dalla più recente:
+Elenca le righe in un array diretto, dalla più recente:
 
 ```bash
 curl -s http://localhost:3000/onboard-list -H "Authorization: Bearer $ADMIN_ID_TOKEN"
@@ -366,7 +388,7 @@ curl -s -X DELETE http://localhost:3000/onboard-list/device-001 \
 
 | Codice | Condizione |
 | --- | --- |
-| 200 | Richiesta completata; per `/health` la sonda `DescribeTable` è riuscita. |
+| 200 | Richiesta completata; per `/health/details` la verifica `DescribeTable` è riuscita. |
 | 201 | `POST /auth/register` o `POST /onboard-list` hanno creato la risorsa. |
 | 204 | `DELETE /onboard-list/:deviceId` ha rimosso la riga. |
 | 400 | Body invalido (`deviceId`, `email`, `password`, `session`, `refreshToken`, `from`/`to`, `limit`, `bucket`, owner non risolvibile per formato), password fuori policy Cognito. |

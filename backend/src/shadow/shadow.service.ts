@@ -1,12 +1,12 @@
 import {
-    BadRequestException,
     Inject,
     Injectable,
     NotFoundException,
     ServiceUnavailableException,
 } from "@nestjs/common";
 
-import {parseDeviceId, ValidationError} from "../lib/validate";
+import {validateRequest} from "../lib/http-validation";
+import {parseDeviceId} from "../lib/validate";
 import {parseDesiredState} from "./desired-state";
 import {
     type ShadowDataClient,
@@ -24,7 +24,7 @@ export class ShadowService {
     }
 
     public async shadow(deviceIdValue: unknown): Promise<ShadowView> {
-        const deviceId = this.parseDeviceId(deviceIdValue);
+        const deviceId = validateRequest(() => parseDeviceId(deviceIdValue));
         try {
             return await this.data.getShadow(deviceId);
         } catch (error: unknown) {
@@ -36,8 +36,8 @@ export class ShadowService {
         deviceIdValue: unknown,
         desiredValue: unknown,
     ): Promise<ShadowView> {
-        const deviceId = this.parseDeviceId(deviceIdValue);
-        const desired = this.parse(desiredValue);
+        const deviceId = validateRequest(() => parseDeviceId(deviceIdValue));
+        const desired = validateRequest(() => parseDesiredState(desiredValue));
         try {
             return await this.data.updateShadow(deviceId, desired);
         } catch (error: unknown) {
@@ -45,28 +45,7 @@ export class ShadowService {
         }
     }
 
-    private parseDeviceId(deviceIdValue: unknown): string {
-        try {
-            return parseDeviceId(deviceIdValue);
-        } catch (error: unknown) {
-            if (error instanceof ValidationError) {
-                throw new BadRequestException(error.message);
-            }
-            throw error;
-        }
-    }
-
-    private parse(desiredValue: unknown): ReturnType<typeof parseDesiredState> {
-        try {
-            return parseDesiredState(desiredValue);
-        } catch (error: unknown) {
-            if (error instanceof ValidationError) {
-                throw new BadRequestException(error.message);
-            }
-            throw error;
-        }
-    }
-
+    /** Single translation point from the shadow client errors to HTTP. */
     private translate(error: unknown): never {
         if (error instanceof ShadowNotFoundError) {
             throw new NotFoundException(error.message);

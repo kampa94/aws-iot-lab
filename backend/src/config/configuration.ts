@@ -32,39 +32,51 @@ export class ConfigurationError extends Error {
     }
 }
 
+type EnvironmentValueName =
+    | "AWS_REGION"
+    | "AWS_DEFAULT_REGION"
+    | "TELEMETRY_TABLE"
+    | "ONBOARD_DB_SECRET_ARN"
+    | "IOT_DATA_ENDPOINT"
+    | "COGNITO_USER_POOL_ID"
+    | "COGNITO_CLIENT_ID";
+
+function invalidEnvironmentValue(
+    name: EnvironmentValueName,
+): ConfigurationError {
+    return new ConfigurationError(
+        `Invalid configuration: field "${name}" must be a non-empty string.`,
+    );
+}
+
+function parseNonEmptyEnvironmentValue(
+    configured: string | undefined,
+    name: EnvironmentValueName,
+): string | undefined {
+    if (configured === undefined) {
+        return undefined;
+    }
+    const value = configured.trim();
+    if (value.length === 0) {
+        throw invalidEnvironmentValue(name);
+    }
+    return value;
+}
+
 function nonEmptyEnvironmentValue(
     environment: NodeJS.ProcessEnv,
     name: "AWS_REGION" | "AWS_DEFAULT_REGION" | "TELEMETRY_TABLE",
     defaultValue: string,
 ): string {
-    const configured = environment[name];
-    if (configured === undefined) {
-        return defaultValue;
-    }
-    const value = configured.trim();
-    if (value.length === 0) {
-        throw new ConfigurationError(
-            `Invalid configuration: field "${name}" must be a non-empty string.`,
-        );
-    }
-    return value;
+    return parseNonEmptyEnvironmentValue(environment[name], name)
+        ?? defaultValue;
 }
 
 function optionalNonEmptyEnvironmentValue(
     environment: NodeJS.ProcessEnv,
     name: "ONBOARD_DB_SECRET_ARN" | "IOT_DATA_ENDPOINT",
 ): string | undefined {
-    const configured = environment[name];
-    if (configured === undefined) {
-        return undefined;
-    }
-    const value = configured.trim();
-    if (value.length === 0) {
-        throw new ConfigurationError(
-            `Invalid configuration: field "${name}" must be a non-empty string.`,
-        );
-    }
-    return value;
+    return parseNonEmptyEnvironmentValue(environment[name], name);
 }
 
 /** Cognito settings are mandatory: a missing or blank value blocks startup. */
@@ -72,12 +84,9 @@ function requiredNonEmptyEnvironmentValue(
     environment: NodeJS.ProcessEnv,
     name: "COGNITO_USER_POOL_ID" | "COGNITO_CLIENT_ID",
 ): string {
-    const configured = environment[name];
-    const value = configured === undefined ? "" : configured.trim();
-    if (value.length === 0) {
-        throw new ConfigurationError(
-            `Invalid configuration: field "${name}" must be a non-empty string.`,
-        );
+    const value = parseNonEmptyEnvironmentValue(environment[name], name);
+    if (value === undefined) {
+        throw invalidEnvironmentValue(name);
     }
     return value;
 }
@@ -93,6 +102,9 @@ function regionFromEnvironment(environment: NodeJS.ProcessEnv): string {
     );
 }
 
+const INVALID_PORT_MESSAGE =
+    'Invalid configuration: field "PORT" must be an integer between 1 and 65535.';
+
 function portFromEnvironment(environment: NodeJS.ProcessEnv): number {
     const configured = environment.PORT;
     if (configured === undefined) {
@@ -100,15 +112,11 @@ function portFromEnvironment(environment: NodeJS.ProcessEnv): number {
     }
     const value = configured.trim();
     if (!/^\d+$/.test(value)) {
-        throw new ConfigurationError(
-            'Invalid configuration: field "PORT" must be an integer between 1 and 65535.',
-        );
+        throw new ConfigurationError(INVALID_PORT_MESSAGE);
     }
     const port = Number(value);
     if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-        throw new ConfigurationError(
-            'Invalid configuration: field "PORT" must be an integer between 1 and 65535.',
-        );
+        throw new ConfigurationError(INVALID_PORT_MESSAGE);
     }
     return port;
 }

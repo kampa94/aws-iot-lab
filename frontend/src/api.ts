@@ -451,10 +451,15 @@ export function isValidDeviceId(deviceId: string): boolean {
   return ONBOARD_DEVICE_ID_PATTERN.test(deviceId);
 }
 
-export function getOnboardList(): Promise<ApiResult<OnboardListResponse>> {
-  return request<OnboardListResponse>("/api/onboard-list", {
+/** The backend returns the rows array; the UI keeps the `{items}` view model. */
+export async function getOnboardList(): Promise<ApiResult<OnboardListResponse>> {
+  const result = await request<readonly OnboardRow[]>("/api/onboard-list", {
     headers: authHeaders(),
   });
+  if (!result.ok) {
+    return result;
+  }
+  return {ok: true, data: {items: result.data}};
 }
 
 export function getDevices(): Promise<ApiResult<DevicesResult>> {

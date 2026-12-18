@@ -17,6 +17,7 @@ import {DeviceOwnershipGuard} from "../src/ownership/ownership.guard";
 import type {OwnershipStore} from "../src/ownership/ownership-store";
 import {
     LIST_OWNED_DEVICES_SQL,
+    OwnershipStoreError,
     SELECT_OWNERSHIP_SQL,
     UPSERT_OWNERSHIP_SQL,
 } from "../src/ownership/ownership-store";
@@ -110,6 +111,25 @@ test("OwnershipService validates ids and subs, then delegates to the store", asy
             BadRequestException,
         );
     }
+});
+
+test("OwnershipService maps store failures to 503", async () => {
+    const service = new OwnershipService(
+        stubOwnershipStore({
+            getOwner: async () => {
+                throw new OwnershipStoreError(
+                    "Ownership storage is unavailable: Postgres select failed.",
+                );
+            },
+        }),
+    );
+    await assert.rejects(
+        () => service.getOwner("device-001"),
+        (error: unknown) =>
+            error instanceof ServiceUnavailableException
+            && error.message
+                === "Ownership storage is unavailable: Postgres select failed.",
+    );
 });
 
 function ownershipContext(
@@ -281,21 +301,21 @@ test("PgOwnershipStore returns no owner when the table has no row", async () => 
     assert.equal(await store.getOwner("device-404"), undefined);
 });
 
-test("PgOwnershipStore maps Postgres failures to 503", async () => {
+test("PgOwnershipStore maps Postgres failures to OwnershipStoreError", async () => {
     const pool = new FakePool(() => {
         throw new Error("connection refused");
     });
     const store = new PgOwnershipStore(
         new FakePgPoolService(baseConfiguration, pool, secret),
     );
-    await assert.rejects(() => store.getOwner("device-001"), ServiceUnavailableException);
+    await assert.rejects(() => store.getOwner("device-001"), OwnershipStoreError);
     await assert.rejects(
         () => store.setOwner("device-001", ownerSub),
-        ServiceUnavailableException,
+        OwnershipStoreError,
     );
     await assert.rejects(
         () => store.listOwnedDevices(ownerSub),
-        ServiceUnavailableException,
+        OwnershipStoreError,
     );
 });
 
@@ -318,7 +338,7 @@ test("PgOwnershipStore without ONBOARD_DB_SECRET_ARN answers 503", async () => {
     await assert.rejects(
         () => store.getOwner("device-001"),
         (error: unknown) =>
-            error instanceof ServiceUnavailableException
+            error instanceof OwnershipStoreError
             && /ONBOARD_DB_SECRET_ARN/.test(error.message),
     );
     assert.equal(pool.queries.length, 0);

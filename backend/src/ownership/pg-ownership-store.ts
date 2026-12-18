@@ -1,9 +1,17 @@
-import {Inject, Injectable, Logger, ServiceUnavailableException,} from "@nestjs/common";
+import {Inject, Injectable, Logger,} from "@nestjs/common";
 
-import {PG_POOL, PgPoolService,} from "../db/pg-pool.service";
+import {
+    PG_POOL,
+    PgPoolError,
+    PgPoolService,
+    type PgPoolLike,
+} from "../db/pg-pool.service";
+import {createUnavailableThrower} from "../lib/errors";
 import {DEVICE_OWNERSHIP_TABLE_SQL} from "../lib/onboard";
+import {PgMigration} from "../lib/pg-migration";
 import {
     LIST_OWNED_DEVICES_SQL,
+    OwnershipStoreError,
     type OwnershipStore,
     SELECT_OWNERSHIP_SQL,
     UPSERT_OWNERSHIP_SQL,
@@ -12,16 +20,32 @@ import {
 @Injectable()
 export class PgOwnershipStore implements OwnershipStore {
     private readonly logger = new Logger(PgOwnershipStore.name);
-    private migration: Promise<void> | undefined;
+    private readonly throwUnavailable: (
+        operation: string,
+        error: unknown,
+    ) => never;
+    private readonly migration: PgMigration;
 
     public constructor(
         @Inject(PG_POOL) private readonly pgPool: PgPoolService,
     ) {
+        this.throwUnavailable = createUnavailableThrower(
+            this.logger,
+            "Ownership DB",
+            (operation) => new OwnershipStoreError(
+                `Ownership storage is unavailable: Postgres ${operation} failed.`,
+            ),
+        );
+        this.migration = new PgMigration(
+            this.pgPool,
+            [DEVICE_OWNERSHIP_TABLE_SQL],
+            (operation, error) => this.throwUnavailable(operation, error),
+        );
     }
 
     public async getOwner(deviceId: string): Promise<string | undefined> {
-        const pool = await this.pgPool.getPool();
-        await this.ensureMigrated();
+        const pool = await this.connect();
+        await this.migration.ensure();
         let result;
         try {
             result = await pool.query(SELECT_OWNERSHIP_SQL, [deviceId]);
@@ -33,8 +57,8 @@ export class PgOwnershipStore implements OwnershipStore {
     }
 
     public async setOwner(deviceId: string, userSub: string): Promise<void> {
-        const pool = await this.pgPool.getPool();
-        await this.ensureMigrated();
+        const pool = await this.connect();
+        await this.migration.ensure();
         try {
             await pool.query(UPSERT_OWNERSHIP_SQL, [deviceId, userSub]);
         } catch (error: unknown) {
@@ -43,8 +67,8 @@ export class PgOwnershipStore implements OwnershipStore {
     }
 
     public async listOwnedDevices(userSub: string): Promise<string[]> {
-        const pool = await this.pgPool.getPool();
-        await this.ensureMigrated();
+        const pool = await this.connect();
+        await this.migration.ensure();
         let result;
         try {
             result = await pool.query(LIST_OWNED_DEVICES_SQL, [userSub]);
@@ -54,30 +78,14 @@ export class PgOwnershipStore implements OwnershipStore {
         return result.rows.map((row) => (row as {device_id: string}).device_id);
     }
 
-    private ensureMigrated(): Promise<void> {
-        this.migration ??= this.runMigration().catch((error: unknown) => {
-            this.migration = undefined;
-            throw error;
-        });
-        return this.migration;
-    }
-
-    private async runMigration(): Promise<void> {
-        const pool = await this.pgPool.getPool();
+    private async connect(): Promise<PgPoolLike> {
         try {
-            await pool.query(DEVICE_OWNERSHIP_TABLE_SQL);
+            return await this.pgPool.getPool();
         } catch (error: unknown) {
-            this.throwUnavailable("migrate", error);
+            if (error instanceof PgPoolError) {
+                throw new OwnershipStoreError(error.message);
+            }
+            throw error;
         }
-    }
-
-    private throwUnavailable(operation: string, error: unknown): never {
-        const name = error instanceof Error ? error.name : "UnknownError";
-        const message =
-            error instanceof Error ? error.message : "A non-error value was thrown.";
-        this.logger.error(`Ownership DB ${operation} failed (${name}): ${message}`);
-        throw new ServiceUnavailableException(
-            `Ownership storage is unavailable: Postgres ${operation} failed.`,
-        );
     }
 }

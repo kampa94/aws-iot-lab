@@ -34,10 +34,15 @@ import {OnboardService} from "../src/onboard/onboard.service";
 import type {OnboardStore} from "../src/onboard/onboard-store";
 import {PgOnboardStore} from "../src/onboard/pg-onboard-store";
 import {
+    PgPoolError,
     PgPoolService,
     type PgPoolLike,
     type PgQueryResultLike,
 } from "../src/db/pg-pool.service";
+import {
+    OnboardConflictError,
+    OnboardStoreError,
+} from "../src/onboard/onboard-store";
 import {ValidationError} from "../src/lib/validate";
 
 Logger.overrideLogger(false);
@@ -272,11 +277,8 @@ test("OnboardService validates deviceId and maps it to 400", async () => {
         await assert.rejects(() => service.remove(invalid), BadRequestException);
     }
     assert.deepEqual(await service.create("device-001", null), pendingRow);
-    assert.deepEqual(
-        await service.create("device-001", ownerSub),
-        {...pendingRow, owner: ownerSub},
-    );
-    assert.deepEqual(await service.list(), {items: [pendingRow]});
+    assert.deepEqual(await service.create("device-001", ownerSub), {...pendingRow, owner: ownerSub});
+    assert.deepEqual(await service.list(), [pendingRow]);
 });
 
 test("OnboardService maps missing devices to 404 and conflicts to 409", async () => {
@@ -291,13 +293,34 @@ test("OnboardService maps missing devices to 404 and conflicts to 409", async ()
     const conflicting = new OnboardService(
         stubStore({
             insert: async () => {
-                throw new ConflictException("already on the onboard list.");
+                throw new OnboardConflictError("already on the onboard list.");
             },
         }),
     );
     await assert.rejects(
         () => conflicting.create("device-001", null),
-        ConflictException,
+        (error: unknown) =>
+            error instanceof ConflictException
+            && /already on the onboard list/.test(error.message),
+    );
+});
+
+test("OnboardService maps store failures to 503", async () => {
+    const unavailable = new OnboardService(
+        stubStore({
+            list: async () => {
+                throw new OnboardStoreError(
+                    "Onboard list storage is unavailable: Postgres select failed.",
+                );
+            },
+        }),
+    );
+    await assert.rejects(
+        () => unavailable.list(),
+        (error: unknown) =>
+            error instanceof ServiceUnavailableException
+            && error.message
+                === "Onboard list storage is unavailable: Postgres select failed.",
     );
 });
 
@@ -548,7 +571,7 @@ test("PgOnboardStore maps duplicate inserts to 409", async () => {
     await assert.rejects(
         () => store.insert("device-001", null),
         (error: unknown) =>
-            error instanceof ConflictException
+            error instanceof OnboardConflictError
             && /already on the onboard list/.test(error.message),
     );
 });
@@ -694,7 +717,7 @@ test("PgOnboardStore.linkOwnership upserts device_ownership and maps failures", 
     );
     await assert.rejects(
         () => failing.linkOwnership("device-001", ownerSub),
-        ServiceUnavailableException,
+        OnboardStoreError,
     );
 });
 
@@ -724,11 +747,16 @@ test("PgPoolService without ONBOARD_DB_SECRET_ARN answers 503 without touching P
     await assert.rejects(
         () => pgPool.getPool(),
         (error: unknown) =>
-            error instanceof ServiceUnavailableException
+            error instanceof PgPoolError
             && /ONBOARD_DB_SECRET_ARN/.test(error.message),
     );
     const store = new PgOnboardStore(pgPool);
-    await assert.rejects(() => store.list(), ServiceUnavailableException);
+    await assert.rejects(
+        () => store.list(),
+        (error: unknown) =>
+            error instanceof OnboardStoreError
+            && /ONBOARD_DB_SECRET_ARN/.test(error.message),
+    );
     assert.equal(pool.queries.length, 0);
 });
 
@@ -748,18 +776,18 @@ test("PgOnboardStore maps migration failures to 503 and retries on the next call
     await assert.rejects(
         () => store.list(),
         (error: unknown) =>
-            error instanceof ServiceUnavailableException
+            error instanceof OnboardStoreError
             && /migrate/.test(error.message),
     );
     await store.onModuleInit();
     assert.equal(migrations, 2);
 });
 
-test("PgOnboardStore maps Postgres failures to 503 and keeps the app alive", async () => {
+test("PgOnboardStore maps Postgres failures to OnboardStoreError and keeps the app alive", async () => {
     const pool = new FakePool(() => {
         throw new Error("connection refused");
     });
     const store = new PgOnboardStore(new FakePgPoolService(baseConfiguration, pool, secret));
-    await assert.rejects(() => store.list(), ServiceUnavailableException);
+    await assert.rejects(() => store.list(), OnboardStoreError);
     await store.onModuleInit();
 });

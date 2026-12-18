@@ -13,18 +13,13 @@ import {
     BackendConfiguration,
     type CognitoConfiguration,
 } from "../config/configuration";
+import {groupsFromClaims, type IdTokenClaims,} from "./id-token-claims";
 import type {AuthUser} from "./request-user";
 
 const BEARER_PREFIX = "Bearer ";
 
 export interface JwtVerifierLike {
     verify(idToken: string): Promise<unknown>;
-}
-
-interface VerifiedIdTokenClaims {
-    readonly sub?: unknown;
-    readonly email?: unknown;
-    readonly "cognito:groups"?: unknown;
 }
 
 /**
@@ -59,9 +54,9 @@ export class JwtAuthGuard implements CanActivate {
             throw new UnauthorizedException("Invalid or missing Bearer token.");
         }
         this.verifier ??= this.createVerifier(cognito);
-        let claims: VerifiedIdTokenClaims;
+        let claims: IdTokenClaims;
         try {
-            claims = (await this.verifier.verify(idToken)) as VerifiedIdTokenClaims;
+            claims = (await this.verifier.verify(idToken)) as IdTokenClaims;
         } catch {
             throw new UnauthorizedException("Invalid or expired Bearer token.");
         }
@@ -71,11 +66,7 @@ export class JwtAuthGuard implements CanActivate {
         request.user = {
             sub: claims.sub,
             ...(typeof claims.email === "string" ? {email: claims.email} : {}),
-            groups: Array.isArray(claims["cognito:groups"])
-                ? claims["cognito:groups"].filter(
-                    (group): group is string => typeof group === "string",
-                )
-                : [],
+            groups: groupsFromClaims(claims),
         };
         return true;
     }

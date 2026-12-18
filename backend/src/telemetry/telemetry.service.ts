@@ -1,23 +1,21 @@
 import {
-    BadRequestException,
     Inject,
     Injectable,
     NotFoundException,
-    UnprocessableEntityException,
+    ServiceUnavailableException,
 } from "@nestjs/common";
 
 import {BACKEND_CONFIGURATION, BackendConfiguration,} from "../config/configuration";
-import {DynamoService} from "../dynamo/dynamo.service";
+import {DynamoError, DynamoService} from "../dynamo/dynamo.service";
 import {aggregateBuckets, TelemetryBucket} from "../lib/aggregate";
+import {validateRequest} from "../lib/http-validation";
 import {paginate} from "../lib/paginate";
 import {buildLatestQuery, buildWindowQuery, QueryKey, TelemetryItem,} from "../lib/query-params";
 import {
-    LimitExceededError,
     parseBucket,
     parseDeviceId,
     parseLimit,
     parseTimeWindow,
-    ValidationError,
 } from "../lib/validate";
 
 @Injectable()
@@ -30,9 +28,11 @@ export class TelemetryService {
     }
 
     public async latest(deviceIdValue: unknown): Promise<TelemetryItem> {
-        const deviceId = this.validate(() => parseDeviceId(deviceIdValue));
-        const page = await this.dynamo.queryPage(
-            buildLatestQuery(this.configuration.telemetryTable, deviceId),
+        const deviceId = validateRequest(() => parseDeviceId(deviceIdValue));
+        const page = await this.call(() =>
+            this.dynamo.queryPage(
+                buildLatestQuery(this.configuration.telemetryTable, deviceId),
+            ),
         );
         const item = page.items[0];
         if (item === undefined) {
@@ -49,24 +49,26 @@ export class TelemetryService {
         toValue: unknown,
         limitValue: unknown,
     ): Promise<{ items: TelemetryItem[] }> {
-        const parameters = this.validate(() => ({
+        const parameters = validateRequest(() => ({
             deviceId: parseDeviceId(deviceIdValue),
             window: parseTimeWindow(fromValue, toValue),
             limit: parseLimit(limitValue),
         }));
-        const items = await paginate<TelemetryItem, QueryKey>(
-            async (exclusiveStartKey) =>
-                this.dynamo.queryPage(
-                    buildWindowQuery(
-                        this.configuration.telemetryTable,
-                        parameters.deviceId,
-                        parameters.window.from,
-                        parameters.window.to,
-                        parameters.limit,
-                        exclusiveStartKey,
+        const items = await this.call(() =>
+            paginate<TelemetryItem, QueryKey>(
+                async (exclusiveStartKey) =>
+                    this.dynamo.queryPage(
+                        buildWindowQuery(
+                            this.configuration.telemetryTable,
+                            parameters.deviceId,
+                            parameters.window.from,
+                            parameters.window.to,
+                            parameters.limit,
+                            exclusiveStartKey,
+                        ),
                     ),
-                ),
-            parameters.limit,
+                parameters.limit,
+            ),
         );
         return {items};
     }
@@ -77,38 +79,42 @@ export class TelemetryService {
         toValue: unknown,
         bucketValue: unknown,
     ): Promise<{ buckets: TelemetryBucket[] }> {
-        const parameters = this.validate(() => ({
+        const parameters = validateRequest(() => ({
             deviceId: parseDeviceId(deviceIdValue),
             window: parseTimeWindow(fromValue, toValue),
             bucket: parseBucket(bucketValue),
         }));
-        const items = await paginate<TelemetryItem, QueryKey>(
-            async (exclusiveStartKey) =>
-                this.dynamo.queryPage(
-                    buildWindowQuery(
-                        this.configuration.telemetryTable,
-                        parameters.deviceId,
-                        parameters.window.from,
-                        parameters.window.to,
-                        undefined,
-                        exclusiveStartKey,
+        const items = await this.call(() =>
+            paginate<TelemetryItem, QueryKey>(
+                async (exclusiveStartKey) =>
+                    this.dynamo.queryPage(
+                        buildWindowQuery(
+                            this.configuration.telemetryTable,
+                            parameters.deviceId,
+                            parameters.window.from,
+                            parameters.window.to,
+                            undefined,
+                            exclusiveStartKey,
+                        ),
                     ),
-                ),
+            ),
         );
         return {buckets: aggregateBuckets(items, parameters.bucket)};
     }
 
-    private validate<Value>(validation: () => Value): Value {
+    private async call<Value>(operation: () => Promise<Value>): Promise<Value> {
         try {
-            return validation();
+            return await operation();
         } catch (error: unknown) {
-            if (error instanceof LimitExceededError) {
-                throw new UnprocessableEntityException(error.message);
-            }
-            if (error instanceof ValidationError) {
-                throw new BadRequestException(error.message);
-            }
-            throw error;
+            return this.translate(error);
         }
+    }
+
+    /** Single translation point from the DynamoDB errors to HTTP. */
+    private translate(error: unknown): never {
+        if (error instanceof DynamoError) {
+            throw new ServiceUnavailableException(error.message);
+        }
+        throw error;
     }
 }
