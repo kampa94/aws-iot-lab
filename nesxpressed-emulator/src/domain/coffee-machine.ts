@@ -50,6 +50,14 @@ function requireNonNegative(value: number, field: string): void {
   }
 }
 
+function isFiniteNonNegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 /** Cross-field machine constraints shared with configuration validation. */
 export type MachineConstraintViolation =
   | "targetTemperature"
@@ -166,6 +174,15 @@ export class CoffeeMachine {
     this.temperatureC = this.machineConfiguration.ambientTemperatureC;
   }
 
+  /** Wipes consumables and aborts brewing while preserving lifetime counters. */
+  public factoryReset(): void {
+    this.state = "off";
+    this.waterMl = 0;
+    this.coffeeG = 0;
+    this.temperatureC = this.machineConfiguration.ambientTemperatureC;
+    this.remainingBrewTimeMs = 0;
+  }
+
   /**
    * Starts an espresso. Resources are checked and consumed atomically before
    * the state changes; the counter increases only when brewing completes.
@@ -265,6 +282,17 @@ export class CoffeeMachine {
     }
   }
 
+  /** Restores a persisted snapshot only when every aggregate invariant holds. */
+  public restore(snapshot: unknown): void {
+    this.validateSnapshot(snapshot);
+    this.state = snapshot.state;
+    this.waterMl = snapshot.waterMl;
+    this.coffeeG = snapshot.coffeeG;
+    this.temperatureC = snapshot.temperatureC;
+    this.espressosBrewed = snapshot.espressosBrewed;
+    this.remainingBrewTimeMs = snapshot.remainingBrewTimeMs;
+  }
+
   /** Returns a new frozen view: external mutations are not allowed. */
   public snapshot(): Readonly<MachineSnapshot> {
     return Object.freeze({
@@ -275,6 +303,53 @@ export class CoffeeMachine {
       espressosBrewed: this.espressosBrewed,
       remainingBrewTimeMs: this.remainingBrewTimeMs,
     });
+  }
+
+  private validateSnapshot(snapshot: unknown): asserts snapshot is MachineSnapshot {
+    if (typeof snapshot !== "object" || snapshot === null) {
+      this.invalidSnapshot();
+    }
+    const candidate = snapshot as Record<string, unknown>;
+    const state = candidate.state;
+    const waterMl = candidate.waterMl;
+    const coffeeG = candidate.coffeeG;
+    const temperatureC = candidate.temperatureC;
+    const espressosBrewed = candidate.espressosBrewed;
+    const remainingBrewTimeMs = candidate.remainingBrewTimeMs;
+    if (
+      (state !== "off" && state !== "heating" && state !== "ready" && state !== "brewing")
+      || !isFiniteNonNegative(waterMl)
+      || !isFiniteNonNegative(coffeeG)
+      || !isFiniteNonNegative(temperatureC)
+      || !isNonNegativeSafeInteger(espressosBrewed)
+      || !isFiniteNonNegative(remainingBrewTimeMs)
+      || waterMl > this.machineConfiguration.waterCapacityMl
+      || coffeeG > this.machineConfiguration.coffeeCapacityG
+    ) {
+      this.invalidSnapshot();
+    }
+
+    const ambient = this.machineConfiguration.ambientTemperatureC;
+    const target = this.machineConfiguration.targetTemperatureC;
+    const validPhase = state === "off"
+      ? temperatureC === ambient && remainingBrewTimeMs === 0
+      : state === "heating"
+        ? temperatureC >= ambient && temperatureC < target && remainingBrewTimeMs === 0
+        : state === "ready"
+          ? temperatureC === target && remainingBrewTimeMs === 0
+          : temperatureC === target
+            && remainingBrewTimeMs > 0
+            && remainingBrewTimeMs <= this.machineConfiguration.recipe.durationMs;
+    if (!validPhase) {
+      this.invalidSnapshot();
+    }
+  }
+
+  private invalidSnapshot(): never {
+    throw new DomainError(
+      "INVALID_SNAPSHOT",
+      "Invalid persisted machine snapshot: state is inconsistent with the machine configuration.",
+    );
   }
 
   private validateAmount(amount: number): void {

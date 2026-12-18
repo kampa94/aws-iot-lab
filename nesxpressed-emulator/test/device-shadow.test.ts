@@ -182,6 +182,7 @@ test("parseShadowDelta picks whitelisted fields and ignores the rest", () => {
     waterMl: 900,
     coffeeG: 240,
     brew: true,
+    reset: true,
     mode: "eco",
   });
   assert.deepEqual(delta, {
@@ -189,9 +190,13 @@ test("parseShadowDelta picks whitelisted fields and ignores the rest", () => {
     waterMl: 900,
     coffeeG: 240,
     brew: true,
+    reset: true,
   });
 
-  assert.deepEqual(parseShadowDelta({ power: "up", brew: "yes" }), {});
+  assert.deepEqual(
+    parseShadowDelta({ power: "up", brew: "yes", reset: "yes" }),
+    {},
+  );
   assert.deepEqual(parseShadowDelta("junk"), {});
   assert.deepEqual(parseShadowDelta(undefined), {});
 });
@@ -282,6 +287,62 @@ test("a brew delta consumes the one-shot flag and clears it", async () => {
   assert.deepEqual(update.desired, { brew: null });
   assert.equal(update.reported.state, "ready");
   assert.equal(update.reported.espressosBrewed, 1);
+});
+
+test("a reset delta resets the machine and clears the one-shot flag", async () => {
+  const harness = createHarness();
+  harness.service.brew();
+  harness.shadow.attach(CONNECTION);
+  await flush();
+
+  harness.port.deltaStream?.emit({ state: { reset: true } });
+  await flush();
+
+  assert.deepEqual(harness.service.snapshot(), {
+    state: "off",
+    waterMl: 0,
+    coffeeG: 0,
+    temperatureC: 20,
+    espressosBrewed: 1,
+    remainingBrewTimeMs: 0,
+  });
+  assert.equal(harness.publisher.telemetry.at(-1)?.event, "factory_reset");
+  assert.equal(harness.port.updates.length, 2);
+  const update = lastUpdate(harness.port) as {
+    desired: unknown;
+    reported: Record<string, unknown>;
+  };
+  assert.equal(update.desired, null);
+  assert.equal(update.reported.state, "off");
+  assert.equal(update.reported.waterMl, 0);
+  assert.equal(update.reported.coffeeG, 0);
+  assert.equal(update.reported.espressosBrewed, 1);
+});
+
+test("a reset delta wipes stale commands carried in the same delta", async () => {
+  const harness = createHarness();
+  harness.shadow.attach(CONNECTION);
+  await flush();
+
+  harness.port.deltaStream?.emit({
+    state: {waterMl: 900, power: "on", reset: true},
+  });
+  await flush();
+
+  assert.deepEqual(harness.service.snapshot(), {
+    state: "off",
+    waterMl: 0,
+    coffeeG: 0,
+    temperatureC: 20,
+    espressosBrewed: 0,
+    remainingBrewTimeMs: 0,
+  });
+  const stale = lastUpdate(harness.port) as {
+    desired: unknown;
+    reported: Record<string, unknown>;
+  };
+  assert.equal(stale.desired, null);
+  assert.equal(stale.reported.state, "off");
 });
 
 test("a refused brew delta still clears desired.brew when the snapshot changes", async () => {

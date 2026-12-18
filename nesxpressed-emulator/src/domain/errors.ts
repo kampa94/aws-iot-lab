@@ -8,7 +8,8 @@ export type DomainErrorCode =
   | "COFFEE_CAPACITY_EXCEEDED"
   | "INVALID_AMOUNT"
   | "INVALID_TICK"
-  | "INVALID_CONFIGURATION";
+  | "INVALID_CONFIGURATION"
+  | "INVALID_SNAPSHOT";
 
 /** Expected error that can be displayed without a stack trace. */
 export class DomainError extends Error {

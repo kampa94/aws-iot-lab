@@ -28,7 +28,13 @@ export function createShadowClientPort(
 
   return {
     getShadow: (request) => client.getShadow(request),
-    updateShadow: (request) => client.updateShadow(request),
+    // The SDK types do not accept `desired: null`, but the classic shadow
+    // protocol does: it is the only way a device can wipe the whole desired
+    // section (factory reset acknowledgement).
+    updateShadow: (request) =>
+      client.updateShadow(
+        request as Parameters<typeof client.updateShadow>[0],
+      ),
     createDeltaStream: (config): ShadowDeltaStream => {
       const stream = client.createShadowDeltaUpdatedStream(config);
       return {

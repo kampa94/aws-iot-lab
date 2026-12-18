@@ -60,6 +60,23 @@ test("power-on and power-off publish the states actually reached", () => {
   );
 });
 
+test("factory reset publishes its snapshot and preserves completed brews", () => {
+  const { service, publisher, machine } = createService();
+  service.brew();
+  machine.brew();
+
+  service.factoryReset();
+
+  const result = publisher.publications.at(-1);
+  assert.equal(result?.event, "factory_reset");
+  assert.equal(result?.state, "off");
+  assert.equal(result?.waterMl, 0);
+  assert.equal(result?.coffeeG, 0);
+  assert.equal(result?.temperatureC, 20);
+  assert.equal(result?.espressosBrewed, 1);
+  assert.equal(service.snapshot().remainingBrewTimeMs, 0);
+});
+
 test("brew from off completes heating and brewing deterministically", () => {
   const { service, publisher } = createService();
   service.brew();

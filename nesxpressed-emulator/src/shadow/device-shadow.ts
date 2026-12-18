@@ -14,6 +14,20 @@ export interface DesiredDelta {
   readonly waterMl?: number;
   readonly coffeeG?: number;
   readonly brew?: true;
+  readonly reset?: true;
+}
+
+interface DesiredOneShotClear {
+  brew?: null;
+  reset?: null;
+}
+
+/** What the device must clear from desired after applying a delta. */
+interface DesiredClearResult {
+  /** One-shot flags to null out; other desired keys stay untouched. */
+  readonly oneShot: DesiredOneShotClear;
+  /** True when the whole desired section is wiped: only factory reset. */
+  readonly entire: boolean;
 }
 
 /** Minimal shadow event surface used by the adapter; tests inject a fake. */
@@ -31,7 +45,7 @@ export interface ShadowGetResult {
 }
 
 export interface ShadowStateUpdate {
-  readonly desired?: object;
+  readonly desired?: object | null;
   readonly reported?: object;
 }
 
@@ -90,11 +104,13 @@ export function parseShadowDelta(state: unknown): DesiredDelta {
   const waterMl = safeLevel(source.waterMl);
   const coffeeG = safeLevel(source.coffeeG);
   const brew = source.brew === true ? true : undefined;
+  const reset = source.reset === true ? true : undefined;
   if (
     power === undefined
     && waterMl === undefined
     && coffeeG === undefined
     && brew === undefined
+    && reset === undefined
   ) {
     return {};
   }
@@ -103,6 +119,7 @@ export function parseShadowDelta(state: unknown): DesiredDelta {
     ...(waterMl === undefined ? {} : { waterMl }),
     ...(coffeeG === undefined ? {} : { coffeeG }),
     ...(brew === undefined ? {} : { brew }),
+    ...(reset === undefined ? {} : { reset }),
   };
 }
 
@@ -136,10 +153,13 @@ function sameReported(
  * resulting snapshot. An unchanged snapshot is not republished, so an
  * unreachable desired target cannot loop between device and cloud.
  *
- * `brew: true` is a one-shot command. Once the delta has been processed the
- * flag is cleared from desired, including when the domain refuses it and the
- * reported snapshot is unchanged. Local CLI and REPL mutations are observed
- * on the service and reported the same way. The domain stays free of I/O.
+ * `brew: true` is a one-shot command: once processed the flag is cleared from
+ * desired, including when the domain refuses it. `reset: true` is a one-shot
+ * that wipes the ENTIRE desired section: a factory reset makes every pending
+ * cloud command stale, so leftover keys like `power` or `waterMl` must not
+ * survive to be re-applied on the next delta. Local CLI and REPL mutations
+ * are observed on the service and reported the same way. The domain
+ * stays free of I/O.
  */
 export class AwsIotDeviceShadow {
   private readonly options: DeviceShadowOptions;
@@ -205,19 +225,18 @@ export class AwsIotDeviceShadow {
       const result = await this.client.getShadow({
         thingName: this.options.thingName,
       });
-      const clearDesiredBrew = this.apply(parseShadowDelta(result.state?.delta));
-      await this.publishReported(clearDesiredBrew);
-      return;
-    } catch (error: unknown) {
+      const clearDesired = this.apply(parseShadowDelta(result.state?.delta));
+      await this.publishReported(clearDesired);
+      return;    } catch (error: unknown) {
       // A device never provisioned or without a shadow document yet.
       this.warn(`shadow resync skipped: ${describe(error)}.`);
     }
-    await this.publishReported(false);
+    await this.publishReported({oneShot: {}, entire: false});
   }
 
   private async onDelta(event: ShadowDeltaEvent): Promise<void> {
-    const clearDesiredBrew = this.apply(parseShadowDelta(event.state));
-    await this.publishReported(clearDesiredBrew);
+    const clearDesired = this.apply(parseShadowDelta(event.state));
+    await this.publishReported(clearDesired);
   }
 
   /** Publishes reported state after a CLI or REPL mutation. No-op during delta apply. */
@@ -225,10 +244,10 @@ export class AwsIotDeviceShadow {
     if (this.applyingDelta) {
       return;
     }
-    void this.publishReported(false);
+    void this.publishReported({oneShot: {}, entire: false});
   }
 
-  private apply(delta: DesiredDelta): boolean {
+  private apply(delta: DesiredDelta): DesiredClearResult {
     this.applyingDelta = true;
     try {
       return this.applyDelta(delta);
@@ -237,8 +256,18 @@ export class AwsIotDeviceShadow {
     }
   }
 
-  private applyDelta(delta: DesiredDelta): boolean {
+  private applyDelta(delta: DesiredDelta): DesiredClearResult {
     const snapshot = this.options.service.snapshot();
+
+    if (delta.reset === true) {
+      // The reset is acknowledged even when the domain refuses it, and it
+      // short-circuits the rest of the delta: any refill or power command
+      // in the same delta is stale the moment the machine is reset.
+      this.call("factoryReset", () => this.options.service.factoryReset());
+      return {oneShot: {}, entire: true};
+    }
+
+    const oneShot: DesiredOneShotClear = {};
 
     if (delta.waterMl !== undefined) {
       const target = delta.waterMl;
@@ -279,9 +308,9 @@ export class AwsIotDeviceShadow {
       // Acknowledge the one-shot even when the domain refuses it. Leaving
       // desired.brew true would replay the command on the next reconnect.
       this.call("brew", () => this.options.service.brew());
-      return true;
+      oneShot.brew = null;
     }
-    return false;
+    return {oneShot, entire: false};
   }
 
   /** Invokes a CoffeeService handler; a domain refusal is warned, not fatal. */
@@ -297,7 +326,9 @@ export class AwsIotDeviceShadow {
     }
   }
 
-  private async publishReported(clearDesiredBrew: boolean): Promise<void> {
+  private async publishReported(
+    clear: DesiredClearResult,
+  ): Promise<void> {
     const client = this.client;
     if (client === undefined) {
       return;
@@ -308,13 +339,18 @@ export class AwsIotDeviceShadow {
     // The one-shot acknowledgement must still go out when the snapshot is
     // unchanged. Republishing that same snapshot would not clear desired and
     // is what lets an unreachable target loop, so it stays omitted.
-    if (!reportedChanged && !clearDesiredBrew) {
+    const hasOneShotClear = Object.keys(clear.oneShot).length > 0;
+    if (!reportedChanged && !hasOneShotClear && !clear.entire) {
       return;
     }
 
-    const state: { desired?: object; reported?: object } = {};
-    if (clearDesiredBrew) {
-      state.desired = { brew: null };
+    const state: { desired?: object | null; reported?: object } = {};
+    if (clear.entire) {
+      // A factory reset wipes the whole desired section: every pending
+      // cloud command is stale once the machine has been reset.
+      state.desired = null;
+    } else if (hasOneShotClear) {
+      state.desired = clear.oneShot;
     }
     if (reportedChanged) {
       this.lastReported = reported;

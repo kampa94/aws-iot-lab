@@ -7,6 +7,7 @@ export type TelemetryEvent =
   | "brew_completed"
   | "water_refilled"
   | "coffee_refilled"
+  | "factory_reset"
   | "periodic";
 
 /** JSON DTO published by handlers and the periodic simulation. */

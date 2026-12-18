@@ -18,6 +18,7 @@ import { CoffeeMachine } from "./domain/coffee-machine";
 import type { Clock } from "./clock";
 import { SystemClock } from "./clock";
 import { defaultWriteErr, defaultWriteOut } from "./lib/io";
+import { MachineStateStore } from "./persistence/machine-state-store";
 import { AwsIotDeviceShadow } from "./shadow/device-shadow";
 import { ConsoleTelemetryPublisher } from "./telemetry/console-publisher";
 import type { TelemetryPublisher } from "./telemetry/telemetry";
@@ -179,7 +180,11 @@ export function composeApplication(
   const writeErr = dependencies.writeErr ?? defaultWriteErr;
 
   loadFactoryCertificate(configuration.certs.factory, clock);
+  const stateStore = configuration.persistence === undefined
+    ? undefined
+    : new MachineStateStore(configuration.persistence.statePath, writeErr);
   const machine = new CoffeeMachine(configuration.machine);
+  stateStore?.restore(machine);
   // The shadow attaches on the telemetry connection: the closure reads the
   // variable after the synchronous composition below, never before connect.
   let shadow: AwsIotDeviceShadow | undefined;
@@ -190,6 +195,11 @@ export function composeApplication(
     (connection) => shadow?.attach(connection),
   );
   const service = new CoffeeService(machine, publisher, clock);
+  if (stateStore !== undefined) {
+    service.addStateListener(() => {
+      stateStore.save(service.snapshot());
+    });
+  }
   shadow = createDeviceShadow(configuration, service, clock, writeErr);
 
   return {

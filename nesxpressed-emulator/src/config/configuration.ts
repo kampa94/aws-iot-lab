@@ -63,6 +63,11 @@ export type TelemetryConfiguration =
       readonly endpoint: string;
     };
 
+/** Optional JSON snapshot storage, resolved relative to the configuration file. */
+export interface PersistenceConfiguration {
+  readonly statePath: string;
+}
+
 /** Complete validated configuration with absolute paths. */
 export interface ApplicationConfiguration {
   readonly filePath: string;
@@ -77,6 +82,7 @@ export interface ApplicationConfiguration {
     readonly factory: FactoryCertificatePaths;
   };
   readonly provisioning: ProvisioningConfiguration;
+  readonly persistence: PersistenceConfiguration | undefined;
 }
 
 export class ConfigurationError extends Error {
@@ -391,6 +397,22 @@ function parseProvisioning(
   };
 }
 
+/** Parses optional snapshot storage; an absent statePath disables persistence. */
+function parsePersistence(
+  persistenceJson: JsonObject | undefined,
+  base: string,
+): PersistenceConfiguration | undefined {
+  const statePath = optionalNonEmptyString(
+    persistenceJson,
+    "statePath",
+    "persistence.statePath",
+  );
+  if (statePath === undefined) {
+    return undefined;
+  }
+  return { statePath: resolvedPath(base, statePath) };
+}
+
 /** Loads and validates the file independently of the process working directory. */
 export function loadConfiguration(
   configurationPath: string,
@@ -424,6 +446,7 @@ export function loadConfiguration(
   const factoryJson = asObject(certsJson.factory, "certs.factory");
   const provisioningJson = optionalObject(root.provisioning, "provisioning");
   const telemetryJson = optionalObject(root.telemetry, "telemetry");
+  const persistenceJson = optionalObject(root.persistence, "persistence");
 
   const machine = parseMachine(machineJson, recipeJson);
   const base = dirname(filePath);
@@ -437,6 +460,7 @@ export function loadConfiguration(
   const tickMs = timerInterval(simulationJson, "tickMs", "simulation.tickMs");
   const certs = parseCerts(factoryJson, base);
   const provisioning = parseProvisioning(provisioningJson, base);
+  const persistence = parsePersistence(persistenceJson, base);
 
   return Object.freeze({
     filePath,
@@ -450,5 +474,6 @@ export function loadConfiguration(
     simulation: Object.freeze({ tickMs }),
     certs: Object.freeze({ factory: Object.freeze(certs) }),
     provisioning: Object.freeze(provisioning),
+    persistence: persistence === undefined ? undefined : Object.freeze(persistence),
   });
 }

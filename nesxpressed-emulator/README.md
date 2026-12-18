@@ -15,6 +15,8 @@ La versione base è funzionante e include:
 - REPL interattivo con simulazione temporale e telemetria periodica;
 - configurazione JSON validata;
 - telemetria opzionale su AWS IoT Core via MQTT QoS 0;
+- classic Device Shadow con comandi desired e one-shot `brew` e `reset`;
+- persistenza opzionale dello snapshot macchina su file JSON;
 - fleet provisioning by claim con certificato unico per dispositivo salvato in `certs/device/<deviceId>/`;
 - certificato statico di fabbrica con controlli crittografici reali sul dispositivo e sulla CA;
 - test di dominio, applicazione, CLI, configurazione, certificati, composizione, scheduler e adattatore IoT con connessione simulata.
@@ -87,7 +89,7 @@ Esempio di `brew --beverage espresso`:
 
 Il timestamp cambia a ogni esecuzione. Le quantità mostrate derivano dallo stato realmente raggiunto, non da un messaggio predefinito.
 
-Gli eventi pubblicati sono `status`, `power_on`, `power_off`, `brew_completed`, `water_refilled`, `coffee_refilled` e `periodic`.
+Gli eventi pubblicati sono `status`, `power_on`, `power_off`, `brew_completed`, `water_refilled`, `coffee_refilled`, `factory_reset` e `periodic`.
 
 ### Help e versione senza composizione runtime
 
@@ -107,7 +109,7 @@ Il comando one-shot `brew` completa tutto il ciclo:
 
 Non ci sono attese reali: i millisecondi sono avanzati nel dominio in modo deterministico. In modalità one-shot non viene avviato alcun timer. Gli altri comandi pubblicano lo snapshot della singola esecuzione; per esempio `power-on` termina nello stato `heating` perché non esiste un timer one-shot che lo faccia avanzare ulteriormente.
 
-**Non esiste persistenza tra processi.** Ogni invocazione `npm start -- ...` crea una nuova macchina con i valori iniziali di `config.json`.
+Senza `persistence.statePath` non esiste persistenza tra processi: ogni invocazione `npm start -- ...` crea una nuova macchina con i valori iniziali di `config.json`. Configurando il percorso, lo stato viene invece ripristinato e salvato come descritto nella sezione **Configurazione**.
 
 Esempio di errore di dominio, con codice di uscita 1:
 
@@ -150,7 +152,7 @@ printf 'status\nexit\n' | npm start
 
 ## Configurazione
 
-Il file predefinito è `config.json` nella radice del progetto. La configurazione viene caricata e validata prima della creazione del dominio. I percorsi dei tre PEM sono risolti rispetto alla directory del file di configurazione, non rispetto alla working directory del processo.
+Il file predefinito è `config.json` nella radice del progetto. La configurazione viene caricata e validata prima della creazione del dominio. I percorsi dei tre PEM e `persistence.statePath` sono risolti rispetto alla directory del file di configurazione, non rispetto alla working directory del processo.
 
 Valori forniti:
 
@@ -169,6 +171,7 @@ Valori forniti:
 | `espressoRecipe.coffeeG` | `8` | Caffè consumato all'avvio dell'erogazione |
 | `espressoRecipe.durationMs` | `3000` | Durata simulata dell'erogazione |
 | `simulation.tickMs` | `1000` | Passo del timer interattivo |
+| `persistence.statePath` | assente | Percorso dello snapshot JSON; se assente la persistenza è disabilitata |
 | `telemetry.mode` | `console` | Destinazione della telemetria: `console` (default) o `aws` |
 | `telemetry.topic` | `devices/{deviceId}/telemetry` | Topic MQTT; `{deviceId}` viene interpolato a ogni pubblicazione |
 | `telemetry.endpoint` | `null` | Endpoint IoT Core, obbligatorio solo con `telemetry.mode` uguale a `aws`; se assente si usa la variabile `AWS_IOT_ENDPOINT` |
@@ -181,9 +184,25 @@ Valori forniti:
 | `provisioning.rootCAPath` | `certs/aws/AmazonRootCA1.pem` | Root CA Amazon per TLS |
 | `provisioning.deviceCertsDir` | `certs/device` | Directory con una cartella per dispositivo |
 
-Tutti i numeri devono essere finiti e positivi. `simulation.tickMs` e `telemetryIntervalMs` devono inoltre essere interi compresi tra 1 e 2147483647, limite applicato sia durante il caricamento sia all'avvio diretto del REPL. Le quantità iniziali non possono superare le rispettive capienze; la ricetta non può richiedere più risorse della capienza e il target deve essere maggiore della temperatura ambiente. `deviceId` e percorsi devono essere stringhe non vuote. `telemetry.mode` accetta solo `console` o `aws`; con `aws` l'endpoint è obbligatorio, dal file o da `AWS_IOT_ENDPOINT`, e il topic può usare solo il segnaposto `{deviceId}`. Gli errori indicano campo e valore non validi. Se `telemetry` o `provisioning` sono assenti valgono i valori predefiniti, quindi la modalità `console` resta invariata. I cinque campi di `provisioning` sono tutti opzionali e accettano gli stessi default della tabella.
+Tutti i numeri devono essere finiti e positivi. `simulation.tickMs` e `telemetryIntervalMs` devono inoltre essere interi compresi tra 1 e 2147483647, limite applicato sia durante il caricamento sia all'avvio diretto del REPL. Le quantità iniziali non possono superare le rispettive capienze; la ricetta non può richiedere più risorse della capienza e il target deve essere maggiore della temperatura ambiente. `deviceId` e percorsi devono essere stringhe non vuote. `telemetry.mode` accetta solo `console` o `aws`; con `aws` l'endpoint è obbligatorio, dal file o da `AWS_IOT_ENDPOINT`, e il topic può usare solo il segnaposto `{deviceId}`. Gli errori indicano campo e valore non validi. Se `telemetry` o `provisioning` sono assenti valgono i valori predefiniti, quindi la modalità `console` resta invariata. I cinque campi di `provisioning` sono tutti opzionali e accettano gli stessi default della tabella. Se `persistence` o `persistence.statePath` sono assenti la persistenza resta disabilitata; quando presente, `statePath` deve essere una stringa non vuota.
 
 `CoffeeMachine` copia e congela la configurazione, inclusa la ricetta, e la espone in sola lettura tramite `machine.configuration`. `CoffeeService` legge esclusivamente questa stessa configurazione: non riceve un secondo oggetto che potrebbe disallinearsi dalla macchina.
+
+### Persistenza opzionale dello stato
+
+Per abilitare lo snapshot JSON aggiungere al file di configurazione:
+
+```json
+{
+  "persistence": {
+    "statePath": "state/machine.json"
+  }
+}
+```
+
+All'avvio, un file valido sostituisce i valori iniziali di `config.json` con `state`, `waterMl`, `coffeeG`, `temperatureC`, `espressosBrewed` e `remainingBrewTimeMs`. In questo modo sopravvivono al restart sia il contatore di vita sia un'erogazione interattiva ancora in corso. Un file mancante è il primo avvio normale e la macchina parte dai valori configurati senza alcun avviso; un JSON non valido o uno snapshot incompatibile producono un avviso con prefisso `nesxpressed: persistence:` e la macchina riparte dai valori configurati, senza interrompere l'avvio.
+
+Ogni mutazione applicativa salva sincronamente lo snapshot: comandi CLI, tick che modificano davvero lo stato e factory reset. Il JSON corrente viene confrontato con l'ultimo salvataggio, quindi i tick senza cambiamenti non riscrivono il file. Non esiste un salvataggio on-exit: il teardown CRT con connessione MQTT viva ha un rumore nativo noto e la persistenza deve già essere avvenuta sul percorso di ogni mutazione.
 
 ## Fleet provisioning
 
@@ -264,6 +283,24 @@ La pubblicazione è **fire-and-forget con QoS 0** (`mqtt.QoS.AtMostOnce`): nessu
 
 Con un singolo comando one-shot la connessione può non essere ancora pronta: la telemetria viene scartata con un avviso. Per una pubblicazione continua usare il REPL, che mantiene la connessione per tutta la sessione.
 
+## Device Shadow e factory reset
+
+In modalità `aws` l'emulatore si collega al classic Device Shadow e applica i delta desired `power`, `waterMl`, `coffeeG` e i comandi one-shot `brew` e `reset`. Dopo ogni delta pubblica lo snapshot `reported`; `brew` viene anche cancellato da `desired` con valore `null`, così non viene ripetuto alla riconnessione. Un desired ancora presente mentre il device è offline viene applicato durante il resync iniziale.
+
+Il factory reset si richiede esclusivamente via shadow, senza un comando CLI dedicato:
+
+```json
+{
+  "state": {
+    "desired": {
+      "reset": true
+    }
+  }
+}
+```
+
+Il reset spegne la macchina, abortisce un'eventuale erogazione in corso, azzera `waterMl` e `coffeeG`, riporta `temperatureC` al valore ambiente e pubblica l'evento `factory_reset`. `espressosBrewed` resta invariato perché è un contatore di vita macchina, utile alla manutenzione predittiva e alla garanzia. L'acknowledgement pubblica `desired: null`, cioè cancella l'intera sezione desired: ogni comando cloud pendente (`power`, `waterMl`, `coffeeG`) diventa stante nel momento in cui la macchina viene resettata e non deve sopravvivere per essere riapplicato al delta successivo. Comandi presenti nello stesso delta del reset vengono ignorati.
+
 ## Regole del dominio
 
 - L'accensione parte da `off` ed entra in `heating`; ripeterla mentre la macchina è accesa è una no-op.
@@ -271,7 +308,7 @@ Con un singolo comando one-shot la connessione può non essere ancora pronta: la
 - L'erogazione parte solo da `ready`. Una seconda richiesta durante `brewing` viene rifiutata.
 - Acqua e caffè sono controllati prima di qualsiasi mutazione e consumati una sola volta all'avvio.
 - Il contatore cresce soltanto quando il tempo residuo arriva a zero; lo stato finale è `ready`.
-- Spegnimento e ricariche durante l'erogazione vengono rifiutati.
+- Spegnimento e ricariche durante l'erogazione vengono rifiutati; il factory reset la abortisce invece e conserva il contatore di vita.
 - Lo spegnimento è idempotente da `off` e riporta il boiler alla temperatura ambiente.
 - Le ricariche devono essere finite, positive e contenute nella capienza. Un errore lascia lo stato invariato.
 - Gli snapshot sono oggetti congelati e di sola lettura. Gli errori di dominio espongono codici stabili e messaggi inglesi.
@@ -311,9 +348,14 @@ src/
 ├── domain/
 │   ├── errors.ts                  # Errori tipizzati
 │   └── coffee-machine.ts          # Aggregato puro, deterministico e configurazione unica
+├── persistence/
+│   └── machine-state-store.ts     # Restore e salvataggio sincrono dello snapshot JSON
 ├── provisioning/
 │   ├── device-certificates.ts     # Percorsi dei PEM per dispositivo e hint al comando
 │   └── fleet-provisioning.ts      # Flusso iotidentity: CreateKeysAndCertificate + RegisterThing
+├── shadow/
+│   ├── aws-shadow-client.ts       # Adattatore iotshadow dell'SDK
+│   └── device-shadow.ts           # Delta desired, one-shot e stato reported
 ├── telemetry/
 │   ├── aws-iot-publisher.ts       # Adattatore MQTT QoS 0 verso IoT Core
 │   ├── console-publisher.ts       # Adattatore JSON Lines
@@ -327,11 +369,10 @@ Il dominio non importa CLI, filesystem, console, timer o AWS. `CliHandler`, `Bre
 
 ## Limiti intenzionali
 
-- La telemetria cloud è solo MQTT QoS 0: nessun Device Shadow, comando remoto o persistenza.
+- La telemetria cloud è solo MQTT QoS 0, senza buffer o retry; i comandi remoti usano il classic Device Shadow.
 - Il provisioning usa solo il flusso CreateKeysAndCertificate: nessun flusso CSR, nessuna rotazione dei certificati.
 - La telemetria risolve il certificato dal `deviceId` di `config.json`: un `--device-id` diverso in `provision` richiede un `deviceId` coerente per la pubblicazione.
 - Le fixture di fabbrica non vengono mai usate per connessioni TLS reali.
-- Nessuna persistenza tra processi.
 - Solo espresso; nessuna bevanda con latte o ricette multiple.
 - Nessun modello di pressione, macinatura, manutenzione, guasti hardware o raffreddamento graduale.
 - Nessuna simulazione di concorrenza distribuita o di più dispositivi nella stessa sessione.

@@ -76,6 +76,13 @@ export class CoffeeService implements CliHandler {
     this.notifyStateChanged();
   }
 
+  /** Applies the cloud-requested factory reset and reports its final state. */
+  public factoryReset(): void {
+    this.machine.factoryReset();
+    this.publish("factory_reset");
+    this.notifyStateChanged();
+  }
+
   /**
    * Runs the whole cycle without real waits. Heating and recipe duration are
    * converted into deterministic domain ticks. A refusal after heating still

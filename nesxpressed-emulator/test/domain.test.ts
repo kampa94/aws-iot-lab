@@ -160,6 +160,29 @@ test("power-off and refills are blocked while brewing", () => {
   assert.equal(machine.snapshot().state, "off");
 });
 
+test("factory reset wipes consumables, aborts brewing, and preserves lifetime data", () => {
+  const machine = readyMachine();
+  machine.brew();
+  machine.advance(3000);
+  machine.brew();
+  assert.equal(machine.snapshot().state, "brewing");
+  assert.equal(machine.snapshot().espressosBrewed, 1);
+
+  machine.factoryReset();
+
+  assert.deepEqual(machine.snapshot(), {
+    state: "off",
+    waterMl: 0,
+    coffeeG: 0,
+    temperatureC: 20,
+    espressosBrewed: 1,
+    remainingBrewTimeMs: 0,
+  });
+  machine.advance(10_000);
+  assert.equal(machine.snapshot().espressosBrewed, 1);
+  assert.equal(machine.snapshot().state, "off");
+});
+
 test("power-off during heating is idempotent and requires a new cycle", () => {
   const machine = new CoffeeMachine(machineConfiguration());
   machine.powerOn();

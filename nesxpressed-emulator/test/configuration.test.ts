@@ -263,6 +263,7 @@ test("defaults telemetry to console and resolves default provisioning paths", ()
     assert.equal(configuration.telemetry.mode, "console");
     assert.equal(configuration.telemetry.topic, DEFAULT_TELEMETRY_TOPIC);
     assert.equal(configuration.telemetry.endpoint, undefined);
+    assert.equal(configuration.persistence, undefined);
     assert.equal(
       configuration.provisioning.provisioningTemplate,
       "nexpressed-fleet-provisioning",
@@ -337,6 +338,52 @@ test("rejects an empty provisioning path", () => {
       /provisioning\.claimCertPath.*non-empty string/,
     );
   });
+});
+
+test("loads persistence.statePath relative to the config file", () => {
+  const configuration = validConfiguration();
+  Reflect.set(configuration, "persistence", {
+    statePath: "  state/machine.json  ",
+  });
+  withConfiguration(configuration, (path) => {
+    const loaded = loadConfiguration(path);
+
+    assert.equal(
+      loaded.persistence?.statePath,
+      join(resolve(path, ".."), "state/machine.json"),
+    );
+    assert.ok(Object.isFrozen(loaded.persistence));
+  });
+});
+
+test("an empty persistence section leaves persistence disabled", () => {
+  const configuration = validConfiguration();
+  Reflect.set(configuration, "persistence", {});
+  withConfiguration(configuration, (path) => {
+    assert.equal(loadConfiguration(path).persistence, undefined);
+  });
+});
+
+test("rejects invalid persistence sections and state paths", () => {
+  const invalidSection = validConfiguration();
+  Reflect.set(invalidSection, "persistence", []);
+  withConfiguration(invalidSection, (path) => {
+    assert.throws(
+      () => loadConfiguration(path),
+      /field "persistence" must be a JSON object; received value/,
+    );
+  });
+
+  for (const statePath of ["", "   ", 42]) {
+    const configuration = validConfiguration();
+    Reflect.set(configuration, "persistence", { statePath });
+    withConfiguration(configuration, (path) => {
+      assert.throws(
+        () => loadConfiguration(path),
+        /persistence\.statePath.*non-empty string.*received value/,
+      );
+    });
+  }
 });
 
 test("rejects an unknown telemetry mode", () => {

@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
@@ -25,6 +31,7 @@ interface StartOverrides {
  */
 async function withProjectConfigInConsoleMode(
   run: (path: string) => Promise<void>,
+  configure?: (raw: Record<string, unknown>, directory: string) => void,
 ): Promise<void> {
   const raw = JSON.parse(
     readFileSync(projectFile("config.json"), "utf8"),
@@ -45,6 +52,7 @@ async function withProjectConfigInConsoleMode(
       },
     };
     raw.provisioning = { deviceCertsDir: join(directory, "device-certs") };
+    configure?.(raw, directory);
     writeFileSync(path, JSON.stringify(raw), "utf8");
     await run(path);
   } finally {
@@ -425,6 +433,69 @@ test("a configuration error does not produce a stack", async () => {
   assert.equal(result.stdout, "");
 });
 
+test("persistence is disabled by default and writes no state file", async () => {
+  await withProjectConfigInConsoleMode(async (path) => {
+    const statePath = join(path, "..", "machine-state.json");
+    const result = await runOneShot(["brew", "--beverage", "espresso"], {
+      configurationPath: path,
+    });
+
+    assert.equal(result.code, 0);
+    assert.equal(existsSync(statePath), false);
+  });
+});
+
+test("persistent one-shot state survives restart with its lifetime counter", async () => {
+  await withProjectConfigInConsoleMode(async (path) => {
+    const statePath = join(path, "..", "state", "machine.json");
+    const first = await runOneShot(["brew", "--beverage", "espresso"], {
+      configurationPath: path,
+    });
+
+    assert.equal(first.code, 0);
+    assert.equal(first.stderr, "");
+    assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), {
+      state: "ready",
+      waterMl: 720,
+      coffeeG: 192,
+      temperatureC: 93,
+      espressosBrewed: 1,
+      remainingBrewTimeMs: 0,
+    });
+
+    const second = await runOneShot(["status"], { configurationPath: path });
+    const restored = JSON.parse(second.stdout) as Record<string, unknown>;
+    assert.equal(second.code, 0);
+    assert.equal(second.stderr, "");
+    assert.equal(restored.state, "ready");
+    assert.equal(restored.waterMl, 720);
+    assert.equal(restored.coffeeG, 192);
+    assert.equal(restored.temperatureC, 93);
+    assert.equal(restored.espressosBrewed, 1);
+  }, (raw) => {
+    raw.persistence = { statePath: "state/machine.json" };
+  });
+});
+
+test("a corrupt state file warns and starts from configured values", async () => {
+  await withProjectConfigInConsoleMode(async (path) => {
+    const statePath = join(path, "..", "machine-state.json");
+    writeFileSync(statePath, "{ not-json", "utf8");
+
+    const result = await runOneShot(["status"], { configurationPath: path });
+    const telemetry = JSON.parse(result.stdout) as Record<string, unknown>;
+
+    assert.equal(result.code, 0);
+    assert.match(result.stderr, /nesxpressed: persistence: Cannot restore state/);
+    assert.equal(telemetry.state, "off");
+    assert.equal(telemetry.waterMl, 750);
+    assert.equal(telemetry.coffeeG, 200);
+    assert.equal(telemetry.espressosBrewed, 0);
+  }, (raw) => {
+    raw.persistence = { statePath: "machine-state.json" };
+  });
+});
+
 test("two one-shot executions do not share persistence", async () => {
   await withProjectConfigInConsoleMode(async (path) => {
     const first = await runOneShot(["brew", "--beverage", "espresso"], {
@@ -440,6 +511,85 @@ test("two one-shot executions do not share persistence", async () => {
       (JSON.parse(second.stdout) as { espressosBrewed: number }).espressosBrewed,
       0,
     );
+  });
+});
+
+test("persistence saves real ticks and factory resets but skips unchanged ticks", async () => {
+  await withProjectConfigInConsoleMode(async (path) => {
+    const statePath = join(path, "..", "state", "machine.json");
+    let stderr = "";
+    const application = composeApplication(path, {
+      clock: new FixedClock(),
+      writeOut: () => {},
+      writeErr: (text) => {
+        stderr += text;
+      },
+    });
+    try {
+      assert.equal(stderr, "");
+      application.service.advance(1000);
+      assert.equal(existsSync(statePath), false);
+
+      application.service.powerOn();
+      application.service.advance(1000);
+      assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), {
+        state: "heating",
+        waterMl: 750,
+        coffeeG: 200,
+        temperatureC: 30,
+        espressosBrewed: 0,
+        remainingBrewTimeMs: 0,
+      });
+
+      application.service.brew();
+      application.service.factoryReset();
+      assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), {
+        state: "off",
+        waterMl: 0,
+        coffeeG: 0,
+        temperatureC: 20,
+        espressosBrewed: 1,
+        remainingBrewTimeMs: 0,
+      });
+    } finally {
+      await application.close();
+    }
+  }, (raw) => {
+    raw.persistence = { statePath: "state/machine.json" };
+  });
+});
+
+test("persistence restores an in-progress brew and its remaining time", async () => {
+  await withProjectConfigInConsoleMode(async (path) => {
+    const statePath = join(path, "..", "machine-state.json");
+    writeFileSync(statePath, JSON.stringify({
+      state: "brewing",
+      waterMl: 720,
+      coffeeG: 192,
+      temperatureC: 93,
+      espressosBrewed: 5,
+      remainingBrewTimeMs: 1500,
+    }), "utf8");
+    const application = composeApplication(path, {
+      clock: new FixedClock(),
+      writeOut: () => {},
+      writeErr: () => {},
+    });
+    try {
+      assert.equal(application.service.snapshot().state, "brewing");
+      assert.equal(application.service.snapshot().remainingBrewTimeMs, 1500);
+      assert.equal(application.service.snapshot().espressosBrewed, 5);
+
+      application.service.advance(1500);
+
+      assert.equal(application.service.snapshot().state, "ready");
+      assert.equal(application.service.snapshot().remainingBrewTimeMs, 0);
+      assert.equal(application.service.snapshot().espressosBrewed, 6);
+    } finally {
+      await application.close();
+    }
+  }, (raw) => {
+    raw.persistence = { statePath: "machine-state.json" };
   });
 });
 
