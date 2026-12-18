@@ -8,6 +8,8 @@
 import { Command, CommanderError, InvalidArgumentError } from "commander";
 
 import type { CliHandler } from "../application/coffee-service";
+import { defaultWriteErr, defaultWriteOut } from "../lib/io";
+import { isFinitePositive } from "../lib/validation";
 
 /** Version aligned with package.json (checked by a test). */
 export const VERSION = "0.1.0";
@@ -40,7 +42,7 @@ export function validateAmount(value: string | undefined): number {
   }
 
   const amount = Number(value);
-  if (!Number.isFinite(amount) || amount <= 0) {
+  if (!isFinitePositive(amount)) {
     throw new InvalidArgumentError(
       `invalid amount: "${value}". Enter a finite, positive number.`,
     );
@@ -117,21 +119,14 @@ function buildProgram(
       "-V, --version",
       "show version",
     )
+    .option("--config <path>", "path to the configuration file")
     .helpOption("-h, --help", "show help")
     .helpCommand("help [command]", "show help for a command")
     .exitOverride();
 
   program.configureOutput({
-    writeOut:
-      configuration.writeOut ??
-      ((text) => {
-        process.stdout.write(text);
-      }),
-    writeErr:
-      configuration.writeErr ??
-      ((text) => {
-        process.stderr.write(text);
-      }),
+    writeOut: configuration.writeOut ?? defaultWriteOut,
+    writeErr: configuration.writeErr ?? defaultWriteErr,
     // Errors are formatted only once by `runProgram`.
     outputError: () => {},
   });
@@ -220,6 +215,51 @@ function buildProgram(
   });
 
   return program;
+}
+
+/** Pre-parsed global configuration option and the arguments left for commands. */
+export interface ConfigurationOptionResult {
+  readonly configurationPath: string | undefined;
+  readonly remainingArgs: string[];
+}
+
+/**
+ * Extracts the global `--config <path>` option before full Commander parsing,
+ * so static help/version and interactive mode detection can inspect the rest.
+ */
+export function extractConfigurationOption(
+  args: string[],
+): ConfigurationOptionResult {
+  let configurationPath: string | undefined;
+  const remainingArgs: string[] = [];
+
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument === undefined) {
+      continue;
+    }
+    if (argument === "--") {
+      remainingArgs.push(...args.slice(index));
+      break;
+    }
+    if (argument === "--config") {
+      const value = args[index + 1];
+      if (value === undefined) {
+        remainingArgs.push(argument);
+      } else {
+        configurationPath = value;
+        index += 1;
+      }
+      continue;
+    }
+    if (argument.startsWith("--config=")) {
+      configurationPath = argument.slice("--config=".length);
+      continue;
+    }
+    remainingArgs.push(argument);
+  }
+
+  return { configurationPath, remainingArgs };
 }
 
 /** Creates the runtime Commander program with injected handlers. */

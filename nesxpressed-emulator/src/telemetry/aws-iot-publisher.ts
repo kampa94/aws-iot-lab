@@ -1,9 +1,10 @@
-import { iot, mqtt } from "aws-iot-device-sdk-v2";
+import { mqtt } from "aws-iot-device-sdk-v2";
 
+import { describe } from "../lib/errors";
+import { defaultWriteErr } from "../lib/io";
+import { createMtlsConnection } from "../lib/mqtt";
 import { missingDeviceCertificateMessage } from "../provisioning/device-certificates";
 import type { Telemetry, TelemetryPublisher } from "./telemetry";
-
-const AWS_IOT_PORT = 8883;
 
 /** Minimal MQTT surface used by the adapter; tests inject a fake. */
 export interface MqttConnectionPort {
@@ -39,10 +40,6 @@ export function resolveTopic(template: string, deviceId: string): string {
   return template.replaceAll("{deviceId}", deviceId);
 }
 
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * Builds the mTLS connection from the device certificate, private key and
  * Amazon Root CA. The client id is the device id, so an IoT policy can bind
@@ -51,16 +48,13 @@ function describe(error: unknown): string {
 function createMqttConnection(
   options: AwsIotPublisherOptions,
 ): MqttConnectionPort {
-  const config = iot.AwsIotMqttConnectionConfigBuilder.new_mtls_builder_from_path(
-    options.certificatePath,
-    options.privateKeyPath,
-  )
-    .with_endpoint(options.endpoint)
-    .with_port(AWS_IOT_PORT)
-    .with_client_id(options.clientId)
-    .with_certificate_authority_from_path(undefined, options.caPath)
-    .build();
-  const connection = new mqtt.MqttClient().new_connection(config);
+  const connection = createMtlsConnection({
+    endpoint: options.endpoint,
+    clientId: options.clientId,
+    certificatePath: options.certificatePath,
+    privateKeyPath: options.privateKeyPath,
+    caPath: options.caPath,
+  });
 
   return {
     connect: async () => {
@@ -112,11 +106,7 @@ export class AwsIotTelemetryPublisher implements TelemetryPublisher {
     this.factory = factory;
     this.clientId = options.clientId;
     this.topicTemplate = options.topicTemplate;
-    this.writeErr =
-      options.writeErr ??
-      ((text: string) => {
-        process.stderr.write(text);
-      });
+    this.writeErr = options.writeErr ?? defaultWriteErr;
     // The constructor never waits for the network: startup stays in background.
     void this.start();
   }

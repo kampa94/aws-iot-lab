@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 
 import { CoffeeService } from "./application/coffee-service";
-import type { CertificateMetadata } from "./certificates/factory-certificate";
 import { loadFactoryCertificate } from "./certificates/factory-certificate";
 import type { Command } from "commander";
 import type { ProvisionHandler } from "./cli/program";
@@ -18,6 +17,7 @@ import {
 import { CoffeeMachine } from "./domain/coffee-machine";
 import type { Clock } from "./clock";
 import { SystemClock } from "./clock";
+import { defaultWriteErr, defaultWriteOut } from "./lib/io";
 import { AwsIotDeviceShadow } from "./shadow/device-shadow";
 import { ConsoleTelemetryPublisher } from "./telemetry/console-publisher";
 import type { TelemetryPublisher } from "./telemetry/telemetry";
@@ -31,7 +31,6 @@ export interface CompositionDependencies {
 
 export interface ComposedApplication {
   readonly configuration: Readonly<ApplicationConfiguration>;
-  readonly certificate: Readonly<CertificateMetadata>;
   readonly service: CoffeeService;
   readonly createProgram: () => Command;
   /** Releases telemetry resources; console mode has nothing to release. */
@@ -149,8 +148,24 @@ function createDeviceShadow(
   });
 }
 
+/** Environment variable used when no `--config` option or injected path is set. */
+export const NESXPRESSED_CONFIG_VARIABLE = "NESXPRESSED_CONFIG";
+
 export function defaultConfigurationPath(): string {
   return resolve(__dirname, "../../config.json");
+}
+
+/** Resolves the explicit CLI path, then the environment, then the default. */
+export function resolveConfigurationPath(cliPath?: string): string {
+  const explicit = cliPath?.trim();
+  if (explicit !== undefined && explicit.length > 0) {
+    return explicit;
+  }
+  const fromEnvironment = process.env[NESXPRESSED_CONFIG_VARIABLE]?.trim();
+  if (fromEnvironment !== undefined && fromEnvironment.length > 0) {
+    return fromEnvironment;
+  }
+  return defaultConfigurationPath();
 }
 
 /** Single composition root for domain, adapters, and the CLI factory. */
@@ -160,21 +175,10 @@ export function composeApplication(
 ): ComposedApplication {
   const configuration = loadConfiguration(configurationPath);
   const clock = dependencies.clock ?? new SystemClock();
-  const writeOut =
-    dependencies.writeOut ??
-    ((text: string) => {
-      process.stdout.write(text);
-    });
-  const writeErr =
-    dependencies.writeErr ??
-    ((text: string) => {
-      process.stderr.write(text);
-    });
+  const writeOut = dependencies.writeOut ?? defaultWriteOut;
+  const writeErr = dependencies.writeErr ?? defaultWriteErr;
 
-  const certificate = loadFactoryCertificate(
-    configuration.certs.factory,
-    clock,
-  );
+  loadFactoryCertificate(configuration.certs.factory, clock);
   const machine = new CoffeeMachine(configuration.machine);
   // The shadow attaches on the telemetry connection: the closure reads the
   // variable after the synchronous composition below, never before connect.
@@ -190,7 +194,6 @@ export function composeApplication(
 
   return {
     configuration,
-    certificate,
     service,
     createProgram: () =>
       createProgram(service, {

@@ -2,16 +2,14 @@ import { CommanderError } from "commander";
 import type { Command } from "commander";
 
 import { DomainError } from "../domain/errors";
+import { formatNesxpressedError } from "../lib/errors";
+import { defaultWriteErr } from "../lib/io";
 
 const SUCCESS_CODES = new Set([
   "commander.help",
   "commander.helpDisplayed",
   "commander.version",
 ]);
-
-function defaultErrorWriter(text: string): void {
-  process.stderr.write(text);
-}
 
 /**
  * Runs parsing and handlers without calling `process.exit`.
@@ -20,7 +18,7 @@ function defaultErrorWriter(text: string): void {
 export async function runProgram(
   program: Command,
   args: string[],
-  writeErr: (text: string) => void = defaultErrorWriter,
+  writeErr: (text: string) => void = defaultWriteErr,
 ): Promise<number> {
   try {
     await program.parseAsync(args, { from: "user" });
@@ -30,21 +28,21 @@ export async function runProgram(
       if (SUCCESS_CODES.has(error.code)) {
         return 0;
       }
-      writeErr(`nesxpressed: ${error.message}\n`);
+      writeErr(formatNesxpressedError(error.message));
       return error.exitCode;
     }
 
     if (error instanceof DomainError) {
-      writeErr(`nesxpressed: [${error.code}] ${error.message}\n`);
+      writeErr(formatNesxpressedError(`[${error.code}] ${error.message}`));
       return 1;
     }
 
     if (error instanceof Error) {
-      writeErr(`nesxpressed: ${error.message}\n`);
+      writeErr(formatNesxpressedError(error.message));
       return 1;
     }
 
-    writeErr("nesxpressed: unknown error.\n");
+    writeErr(formatNesxpressedError("unknown error."));
     return 1;
   }
 }

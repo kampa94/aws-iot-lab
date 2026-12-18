@@ -4,12 +4,17 @@ import type { Readable, Writable } from "node:stream";
 
 import { startInteractive } from "./cli/interactive";
 import { runProgram } from "./cli/execution";
-import { createStaticProgram } from "./cli/program";
+import {
+  createStaticProgram,
+  extractConfigurationOption,
+} from "./cli/program";
 import type { CompositionDependencies } from "./composition";
 import {
   composeApplication,
-  defaultConfigurationPath,
+  resolveConfigurationPath,
 } from "./composition";
+import { errorMessage, formatNesxpressedError } from "./lib/errors";
+import { defaultWriteErr, defaultWriteOut } from "./lib/io";
 
 export interface StartupOptions extends CompositionDependencies {
   readonly configurationPath?: string;
@@ -39,36 +44,31 @@ export async function startCli(
   argv: string[] = process.argv,
   options: StartupOptions = {},
 ): Promise<number> {
-  const writeOut =
-    options.writeOut ??
-    ((text: string) => {
-      process.stdout.write(text);
-    });
-  const writeErr =
-    options.writeErr ??
-    ((text: string) => {
-      process.stderr.write(text);
-    });
-  const args = argv.slice(2);
+  const writeOut = options.writeOut ?? defaultWriteOut;
+  const writeErr = options.writeErr ?? defaultWriteErr;
+  const rawArgs = argv.slice(2);
+  const { configurationPath, remainingArgs } =
+    extractConfigurationOption(rawArgs);
 
-  if (needsStaticParsing(args)) {
+  if (needsStaticParsing(remainingArgs)) {
     return await runProgram(
       createStaticProgram({ writeOut, writeErr }),
-      args,
+      rawArgs,
       writeErr,
     );
   }
 
   try {
     const application = composeApplication(
-      options.configurationPath ?? defaultConfigurationPath(),
+      options.configurationPath ??
+        resolveConfigurationPath(configurationPath),
       {
         ...(options.clock === undefined ? {} : { clock: options.clock }),
         writeOut,
         writeErr,
       },
     );
-    if (args.length === 0) {
+    if (remainingArgs.length === 0) {
       try {
         await startInteractive({
           createProgram: application.createProgram,
@@ -89,18 +89,16 @@ export async function startCli(
     try {
       return await runProgram(
         application.createProgram(),
-        args,
+        rawArgs,
         writeErr,
       );
     } finally {
       await application.close();
     }
   } catch (error) {
-    if (error instanceof Error) {
-      writeErr(`nesxpressed: ${error.message}\n`);
-    } else {
-      writeErr("nesxpressed: unknown error.\n");
-    }
+    writeErr(
+      formatNesxpressedError(errorMessage(error, "unknown error.")),
+    );
     return 1;
   }
 }

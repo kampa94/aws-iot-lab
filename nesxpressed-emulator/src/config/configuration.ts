@@ -1,9 +1,18 @@
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 
-import type { MachineConfiguration } from "../domain/coffee-machine";
+import { findMachineConstraintViolation } from "../domain/coffee-machine";
+import type {
+  MachineConfiguration,
+  MachineConstraintViolation,
+} from "../domain/coffee-machine";
+import {
+  isFinitePositive,
+  isValidTimerInterval,
+  MAX_TIMER_INTERVAL_MS,
+} from "../lib/validation";
 
-export const MAX_TIMER_INTERVAL_MS = 2_147_483_647;
+export { MAX_TIMER_INTERVAL_MS };
 
 export interface FactoryCertificatePaths {
   readonly certificate: string;
@@ -110,7 +119,7 @@ function positiveNumber(
   path: string,
 ): number {
   const value = object[key];
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+  if (!isFinitePositive(value)) {
     throw invalidField(path, value, "a finite, positive number");
   }
   return value;
@@ -122,7 +131,7 @@ function timerInterval(
   path: string,
 ): number {
   const value = positiveNumber(object, key, path);
-  if (!Number.isInteger(value) || value > MAX_TIMER_INTERVAL_MS) {
+  if (!isValidTimerInterval(value)) {
     throw invalidField(
       path,
       value,
@@ -231,40 +240,30 @@ function awsEndpoint(configured: string | undefined): string {
   );
 }
 
-/** Loads and validates the file independently of the process working directory. */
-export function loadConfiguration(
-  configurationPath: string,
-): Readonly<ApplicationConfiguration> {
-  const filePath = resolve(configurationPath);
-  let content: string;
-  try {
-    content = readFileSync(filePath, "utf8");
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new ConfigurationError(
-      `Cannot read configuration "${filePath}": ${detail}`,
-    );
-  }
+function machineConstraintError(
+  violation: MachineConstraintViolation,
+  machine: Readonly<MachineConfiguration>,
+): ConfigurationError {
+  const messages: Readonly<Record<MachineConstraintViolation, string>> = {
+    targetTemperature:
+      `Invalid configuration: field "machine.targetTemperatureC" (${machine.targetTemperatureC}) must be greater than "machine.ambientTemperatureC" (${machine.ambientTemperatureC}).`,
+    initialWater:
+      `Invalid configuration: field "machine.initialWaterMl" (${machine.initialWaterMl}) cannot exceed "machine.waterCapacityMl" (${machine.waterCapacityMl}).`,
+    initialCoffee:
+      `Invalid configuration: field "machine.initialCoffeeG" (${machine.initialCoffeeG}) cannot exceed "machine.coffeeCapacityG" (${machine.coffeeCapacityG}).`,
+    recipeWater:
+      `Invalid configuration: field "espressoRecipe.waterMl" (${machine.recipe.waterMl}) cannot exceed "machine.waterCapacityMl" (${machine.waterCapacityMl}).`,
+    recipeCoffee:
+      `Invalid configuration: field "espressoRecipe.coffeeG" (${machine.recipe.coffeeG}) cannot exceed "machine.coffeeCapacityG" (${machine.coffeeCapacityG}).`,
+  };
+  return new ConfigurationError(messages[violation]);
+}
 
-  let json: unknown;
-  try {
-    json = JSON.parse(content) as unknown;
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new ConfigurationError(
-      `Invalid JSON in configuration "${filePath}": ${detail}`,
-    );
-  }
-
-  const root = asObject(json, "root");
-  const machineJson = asObject(root.machine, "machine");
-  const recipeJson = asObject(root.espressoRecipe, "espressoRecipe");
-  const simulationJson = asObject(root.simulation, "simulation");
-  const certsJson = asObject(root.certs, "certs");
-  const factoryJson = asObject(certsJson.factory, "certs.factory");
-  const provisioningJson = optionalObject(root.provisioning, "provisioning");
-  const telemetryJson = optionalObject(root.telemetry, "telemetry");
-
+/** Parses the machine and recipe sections and checks their cross-field limits. */
+function parseMachine(
+  machineJson: JsonObject,
+  recipeJson: JsonObject,
+): MachineConfiguration {
   const machine: MachineConfiguration = {
     ambientTemperatureC: positiveNumber(
       machineJson,
@@ -320,96 +319,136 @@ export function loadConfiguration(
     },
   };
 
-  if (machine.targetTemperatureC <= machine.ambientTemperatureC) {
-    throw new ConfigurationError(
-      `Invalid configuration: field "machine.targetTemperatureC" (${machine.targetTemperatureC}) must be greater than "machine.ambientTemperatureC" (${machine.ambientTemperatureC}).`,
-    );
+  const violation = findMachineConstraintViolation(machine);
+  if (violation !== undefined) {
+    throw machineConstraintError(violation, machine);
   }
-  if (machine.initialWaterMl > machine.waterCapacityMl) {
-    throw new ConfigurationError(
-      `Invalid configuration: field "machine.initialWaterMl" (${machine.initialWaterMl}) cannot exceed "machine.waterCapacityMl" (${machine.waterCapacityMl}).`,
-    );
+  return machine;
+}
+
+/** Parses the optional telemetry section, requiring an endpoint only for aws. */
+function parseTelemetry(
+  telemetryJson: JsonObject | undefined,
+): TelemetryConfiguration {
+  const mode = telemetryMode(telemetryJson);
+  const topic = telemetryTopic(telemetryJson);
+  if (mode === "aws") {
+    return {
+      mode,
+      topic,
+      endpoint: awsEndpoint(
+        optionalNonEmptyString(
+          telemetryJson,
+          "endpoint",
+          "telemetry.endpoint",
+        ),
+      ),
+    };
   }
-  if (machine.initialCoffeeG > machine.coffeeCapacityG) {
+  return { mode, topic, endpoint: undefined };
+}
+
+/** Parses the factory certificate paths relative to the configuration file. */
+function parseCerts(
+  factoryJson: JsonObject,
+  base: string,
+): FactoryCertificatePaths {
+  return {
+    certificate: resolvedPath(
+      base,
+      nonEmptyString(
+        factoryJson,
+        "certificate",
+        "certs.factory.certificate",
+      ),
+    ),
+    privateKey: resolvedPath(
+      base,
+      nonEmptyString(
+        factoryJson,
+        "privateKey",
+        "certs.factory.privateKey",
+      ),
+    ),
+    ca: resolvedPath(
+      base,
+      nonEmptyString(factoryJson, "ca", "certs.factory.ca"),
+    ),
+  };
+}
+
+/** Parses the optional provisioning section with per-file path defaults. */
+function parseProvisioning(
+  provisioningJson: JsonObject | undefined,
+  base: string,
+): ProvisioningConfiguration {
+  return {
+    provisioningTemplate: provisioningTemplate(provisioningJson),
+    claimCertPath: provisioningPath(provisioningJson, "claimCertPath", base),
+    claimKeyPath: provisioningPath(provisioningJson, "claimKeyPath", base),
+    rootCAPath: provisioningPath(provisioningJson, "rootCAPath", base),
+    deviceCertsDir: provisioningPath(provisioningJson, "deviceCertsDir", base),
+  };
+}
+
+/** Loads and validates the file independently of the process working directory. */
+export function loadConfiguration(
+  configurationPath: string,
+): Readonly<ApplicationConfiguration> {
+  const filePath = resolve(configurationPath);
+  let content: string;
+  try {
+    content = readFileSync(filePath, "utf8");
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
     throw new ConfigurationError(
-      `Invalid configuration: field "machine.initialCoffeeG" (${machine.initialCoffeeG}) cannot exceed "machine.coffeeCapacityG" (${machine.coffeeCapacityG}).`,
-    );
-  }
-  if (machine.recipe.waterMl > machine.waterCapacityMl) {
-    throw new ConfigurationError(
-      `Invalid configuration: field "espressoRecipe.waterMl" (${machine.recipe.waterMl}) cannot exceed "machine.waterCapacityMl" (${machine.waterCapacityMl}).`,
-    );
-  }
-  if (machine.recipe.coffeeG > machine.coffeeCapacityG) {
-    throw new ConfigurationError(
-      `Invalid configuration: field "espressoRecipe.coffeeG" (${machine.recipe.coffeeG}) cannot exceed "machine.coffeeCapacityG" (${machine.coffeeCapacityG}).`,
+      `Cannot read configuration "${filePath}": ${detail}`,
     );
   }
 
+  let json: unknown;
+  try {
+    json = JSON.parse(content) as unknown;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ConfigurationError(
+      `Invalid JSON in configuration "${filePath}": ${detail}`,
+    );
+  }
+
+  const root = asObject(json, "root");
+  const machineJson = asObject(root.machine, "machine");
+  const recipeJson = asObject(root.espressoRecipe, "espressoRecipe");
+  const simulationJson = asObject(root.simulation, "simulation");
+  const certsJson = asObject(root.certs, "certs");
+  const factoryJson = asObject(certsJson.factory, "certs.factory");
+  const provisioningJson = optionalObject(root.provisioning, "provisioning");
+  const telemetryJson = optionalObject(root.telemetry, "telemetry");
+
+  const machine = parseMachine(machineJson, recipeJson);
   const base = dirname(filePath);
-  const mode = telemetryMode(telemetryJson);
-  const topic = telemetryTopic(telemetryJson);
-  const telemetry: TelemetryConfiguration =
-    mode === "aws"
-      ? {
-          mode,
-          topic,
-          endpoint: awsEndpoint(
-            optionalNonEmptyString(
-              telemetryJson,
-              "endpoint",
-              "telemetry.endpoint",
-            ),
-          ),
-        }
-      : { mode, topic, endpoint: undefined };
+  const telemetry = parseTelemetry(telemetryJson);
+  const deviceId = nonEmptyString(root, "deviceId", "deviceId");
+  const telemetryIntervalMs = timerInterval(
+    root,
+    "telemetryIntervalMs",
+    "telemetryIntervalMs",
+  );
+  const tickMs = timerInterval(simulationJson, "tickMs", "simulation.tickMs");
+  const certs = parseCerts(factoryJson, base);
+  const provisioning = parseProvisioning(provisioningJson, base);
 
   return Object.freeze({
     filePath,
-    deviceId: nonEmptyString(root, "deviceId", "deviceId"),
-    telemetryIntervalMs: timerInterval(
-      root,
-      "telemetryIntervalMs",
-      "telemetryIntervalMs",
-    ),
+    deviceId,
+    telemetryIntervalMs,
     telemetry: Object.freeze(telemetry),
     machine: Object.freeze({
       ...machine,
       recipe: Object.freeze({ ...machine.recipe }),
     }),
-    simulation: Object.freeze({
-      tickMs: timerInterval(simulationJson, "tickMs", "simulation.tickMs"),
-    }),
-    certs: Object.freeze({
-      factory: Object.freeze({
-        certificate: resolvedPath(
-          base,
-          nonEmptyString(
-            factoryJson,
-            "certificate",
-            "certs.factory.certificate",
-          ),
-        ),
-        privateKey: resolvedPath(
-          base,
-          nonEmptyString(
-            factoryJson,
-            "privateKey",
-            "certs.factory.privateKey",
-          ),
-        ),
-        ca: resolvedPath(
-          base,
-          nonEmptyString(factoryJson, "ca", "certs.factory.ca"),
-        ),
-      }),
-    }),
-    provisioning: Object.freeze({
-      provisioningTemplate: provisioningTemplate(provisioningJson),
-      claimCertPath: provisioningPath(provisioningJson, "claimCertPath", base),
-      claimKeyPath: provisioningPath(provisioningJson, "claimKeyPath", base),
-      rootCAPath: provisioningPath(provisioningJson, "rootCAPath", base),
-      deviceCertsDir: provisioningPath(provisioningJson, "deviceCertsDir", base),
-    }),
+    simulation: Object.freeze({ tickMs }),
+    certs: Object.freeze({ factory: Object.freeze(certs) }),
+    provisioning: Object.freeze(provisioning),
   });
 }

@@ -4,7 +4,12 @@ import { createInterface } from "node:readline";
 import type { Command } from "commander";
 
 import type { CoffeeService } from "../application/coffee-service";
-import { MAX_TIMER_INTERVAL_MS } from "../config/configuration";
+import { errorMessage, formatNesxpressedError } from "../lib/errors";
+import { defaultWriteErr, streamWriter } from "../lib/io";
+import {
+  isValidTimerInterval,
+  MAX_TIMER_INTERVAL_MS,
+} from "../lib/validation";
 import { runProgram } from "./execution";
 
 export type InteractiveLineResult = "continue" | "exit";
@@ -55,11 +60,7 @@ export interface InteractiveOptions {
 }
 
 function validateTimerInterval(value: number, name: string): void {
-  if (
-    !Number.isInteger(value) ||
-    value < 1 ||
-    value > MAX_TIMER_INTERVAL_MS
-  ) {
+  if (!isValidTimerInterval(value)) {
     throw new RangeError(
       `${name} must be an integer between 1 and ${MAX_TIMER_INTERVAL_MS} ms.`,
     );
@@ -77,14 +78,8 @@ export async function startInteractive(
   const output = options.output ?? process.stdout;
   const writeOut =
     options.writeOut ??
-    ((text: string) => {
-      output.write(text);
-    });
-  const writeErr =
-    options.writeErr ??
-    ((text: string) => {
-      process.stderr.write(text);
-    });
+    streamWriter(output);
+  const writeErr = options.writeErr ?? defaultWriteErr;
   const terminal = Boolean(
     (input as Readable & { readonly isTTY?: boolean }).isTTY,
   );
@@ -128,8 +123,7 @@ export async function startInteractive(
           options.service.publishPeriodicTelemetry();
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : "unknown error";
-        writeErr(`nesxpressed: ${message}\n`);
+        writeErr(formatNesxpressedError(errorMessage(error)));
       }
     }, options.tickMs);
 
@@ -155,9 +149,7 @@ export async function startInteractive(
             close();
           }
         } catch (error) {
-          const message =
-            error instanceof Error ? error.message : "unknown error";
-          writeErr(`nesxpressed: ${message}\n`);
+          writeErr(formatNesxpressedError(errorMessage(error)));
         } finally {
           processing = false;
           showPrompt();

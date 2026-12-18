@@ -1,3 +1,4 @@
+import { isFinitePositive } from "../lib/validation";
 import { DomainError } from "./errors";
 
 /** Allowed states of the aggregate. */
@@ -32,7 +33,7 @@ export interface MachineSnapshot {
 }
 
 function requirePositive(value: number, field: string): void {
-  if (!Number.isFinite(value) || value <= 0) {
+  if (!isFinitePositive(value)) {
     throw new DomainError(
       "INVALID_CONFIGURATION",
       `Invalid machine configuration: "${field}" must be a finite, positive number.`,
@@ -49,6 +50,49 @@ function requireNonNegative(value: number, field: string): void {
   }
 }
 
+/** Cross-field machine constraints shared with configuration validation. */
+export type MachineConstraintViolation =
+  | "targetTemperature"
+  | "initialWater"
+  | "initialCoffee"
+  | "recipeWater"
+  | "recipeCoffee";
+
+/** Returns the first violated cross-field constraint, or undefined when valid. */
+export function findMachineConstraintViolation(
+  configuration: Readonly<MachineConfiguration>,
+): MachineConstraintViolation | undefined {
+  if (configuration.targetTemperatureC <= configuration.ambientTemperatureC) {
+    return "targetTemperature";
+  }
+  if (configuration.initialWaterMl > configuration.waterCapacityMl) {
+    return "initialWater";
+  }
+  if (configuration.initialCoffeeG > configuration.coffeeCapacityG) {
+    return "initialCoffee";
+  }
+  if (configuration.recipe.waterMl > configuration.waterCapacityMl) {
+    return "recipeWater";
+  }
+  if (configuration.recipe.coffeeG > configuration.coffeeCapacityG) {
+    return "recipeCoffee";
+  }
+  return undefined;
+}
+
+const CONSTRAINT_MESSAGES: Readonly<Record<MachineConstraintViolation, string>> = {
+  targetTemperature:
+    "Invalid machine configuration: target temperature must be greater than ambient temperature.",
+  initialWater:
+    "Invalid machine configuration: initial water exceeds capacity.",
+  initialCoffee:
+    "Invalid machine configuration: initial coffee exceeds capacity.",
+  recipeWater:
+    "Invalid machine configuration: recipe requires more water than the capacity.",
+  recipeCoffee:
+    "Invalid machine configuration: recipe requires more coffee than the capacity.",
+};
+
 function validateConfiguration(configuration: MachineConfiguration): void {
   requirePositive(configuration.ambientTemperatureC, "ambientTemperatureC");
   requirePositive(configuration.targetTemperatureC, "targetTemperatureC");
@@ -64,34 +108,11 @@ function validateConfiguration(configuration: MachineConfiguration): void {
   requirePositive(configuration.recipe.coffeeG, "recipe.coffeeG");
   requirePositive(configuration.recipe.durationMs, "recipe.durationMs");
 
-  if (configuration.targetTemperatureC <= configuration.ambientTemperatureC) {
+  const violation = findMachineConstraintViolation(configuration);
+  if (violation !== undefined) {
     throw new DomainError(
       "INVALID_CONFIGURATION",
-      "Invalid machine configuration: target temperature must be greater than ambient temperature.",
-    );
-  }
-  if (configuration.initialWaterMl > configuration.waterCapacityMl) {
-    throw new DomainError(
-      "INVALID_CONFIGURATION",
-      "Invalid machine configuration: initial water exceeds capacity.",
-    );
-  }
-  if (configuration.initialCoffeeG > configuration.coffeeCapacityG) {
-    throw new DomainError(
-      "INVALID_CONFIGURATION",
-      "Invalid machine configuration: initial coffee exceeds capacity.",
-    );
-  }
-  if (configuration.recipe.waterMl > configuration.waterCapacityMl) {
-    throw new DomainError(
-      "INVALID_CONFIGURATION",
-      "Invalid machine configuration: recipe requires more water than the capacity.",
-    );
-  }
-  if (configuration.recipe.coffeeG > configuration.coffeeCapacityG) {
-    throw new DomainError(
-      "INVALID_CONFIGURATION",
-      "Invalid machine configuration: recipe requires more coffee than the capacity.",
+      CONSTRAINT_MESSAGES[violation],
     );
   }
 }
@@ -257,7 +278,7 @@ export class CoffeeMachine {
   }
 
   private validateAmount(amount: number): void {
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!isFinitePositive(amount)) {
       throw new DomainError(
         "INVALID_AMOUNT",
         `Invalid amount: "${amount}". Use a finite, positive number.`,

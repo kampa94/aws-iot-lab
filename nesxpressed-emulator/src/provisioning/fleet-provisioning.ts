@@ -12,14 +12,14 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { iot, iotidentity, mqtt } from "aws-iot-device-sdk-v2";
+import { iotidentity, mqtt } from "aws-iot-device-sdk-v2";
 
+import { describe } from "../lib/errors";
+import { createMtlsConnection } from "../lib/mqtt";
 import {
   deviceCertificatePath,
   devicePrivateKeyPath,
 } from "./device-certificates";
-
-const AWS_IOT_PORT = 8883;
 
 /**
  * Per-step response limit. `RegisterThing` may run provisioning hooks
@@ -49,7 +49,6 @@ export interface FleetProvisioningOptions {
 
 export interface ProvisionedDevice {
   readonly thingName: string;
-  readonly certificateId: string;
   readonly certificatePath: string;
   readonly privateKeyPath: string;
 }
@@ -69,10 +68,6 @@ function pendingResponse<T>(): PendingResponse<T> {
     fail = reject;
   });
   return { promise, succeed, fail };
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function failure(operation: string, cause: unknown): Error {
@@ -163,6 +158,66 @@ async function withTimeout<T>(
   }
 }
 
+type AcceptedHandler<T> = (
+  error?: iotidentity.IotIdentityError,
+  response?: T,
+) => void;
+
+type RejectedHandler = (
+  error?: iotidentity.IotIdentityError,
+  response?: ErrorResponse,
+) => void;
+
+/** Subscription, publish and response handling for one identity exchange. */
+interface SubscribePublishExchange<T> {
+  readonly operation: string;
+  readonly subscribeAccepted: (handler: AcceptedHandler<T>) => Promise<unknown>;
+  readonly subscribeRejected: (handler: RejectedHandler) => Promise<unknown>;
+  readonly publish: () => Promise<unknown>;
+  readonly rejectionError: (response: ErrorResponse | undefined) => Error;
+}
+
+/**
+ * Subscribes to accepted/rejected topics, publishes one request and waits
+ * for the first response, enforcing the shared per-step timeout.
+ */
+async function subscribePublishAndAwait<T>(
+  exchange: SubscribePublishExchange<T>,
+): Promise<T> {
+  const { operation } = exchange;
+  const pending = pendingResponse<T>();
+
+  const onAccepted: AcceptedHandler<T> = (error, response) => {
+    if (error !== undefined) {
+      pending.fail(failure(operation, error));
+      return;
+    }
+    if (response === undefined) {
+      pending.fail(
+        new Error(`${operation} returned an empty accepted response.`),
+      );
+      return;
+    }
+    pending.succeed(response);
+  };
+  const onRejected: RejectedHandler = (error, response) => {
+    if (error !== undefined) {
+      pending.fail(failure(`${operation} rejection`, error));
+      return;
+    }
+    pending.fail(exchange.rejectionError(response));
+  };
+
+  const flow = async (): Promise<T> => {
+    await exchange.subscribeAccepted(onAccepted);
+    await exchange.subscribeRejected(onRejected);
+    await exchange.publish();
+    return await pending.promise;
+  };
+
+  return await withTimeout(operation, flow, RESPONSE_TIMEOUT_MS);
+}
+
 /**
  * Subscribes to the accepted and rejected topics, then publishes the empty
  * `CreateKeysAndCertificate` request and waits for the first response.
@@ -171,43 +226,24 @@ function exchangeClaimForCertificate(
   identity: iotidentity.IotIdentityClient,
 ): Promise<CreateKeysResponse> {
   const operation = "CreateKeysAndCertificate";
-  const pending = pendingResponse<CreateKeysResponse>();
-
-  const onAccepted = (error?: iotidentity.IotIdentityError, response?: CreateKeysResponse): void => {
-    if (error !== undefined) {
-      pending.fail(failure(operation, error));
-      return;
-    }
-    if (response === undefined) {
-      pending.fail(new Error(`${operation} returned an empty accepted response.`));
-      return;
-    }
-    pending.succeed(response);
-  };
-  const onRejected = (error?: iotidentity.IotIdentityError, response?: ErrorResponse): void => {
-    if (error !== undefined) {
-      pending.fail(failure(`${operation} rejection`, error));
-      return;
-    }
-    pending.fail(rejection(operation, response));
-  };
-
-  const flow = async (): Promise<CreateKeysResponse> => {
-    await identity.subscribeToCreateKeysAndCertificateAccepted(
-      {},
-      PROVISIONING_QOS,
-      onAccepted,
-    );
-    await identity.subscribeToCreateKeysAndCertificateRejected(
-      {},
-      PROVISIONING_QOS,
-      onRejected,
-    );
-    await identity.publishCreateKeysAndCertificate({}, PROVISIONING_QOS);
-    return await pending.promise;
-  };
-
-  return withTimeout(operation, flow, RESPONSE_TIMEOUT_MS);
+  return subscribePublishAndAwait<CreateKeysResponse>({
+    operation,
+    subscribeAccepted: (handler) =>
+      identity.subscribeToCreateKeysAndCertificateAccepted(
+        {},
+        PROVISIONING_QOS,
+        handler,
+      ),
+    subscribeRejected: (handler) =>
+      identity.subscribeToCreateKeysAndCertificateRejected(
+        {},
+        PROVISIONING_QOS,
+        handler,
+      ),
+    publish: () =>
+      identity.publishCreateKeysAndCertificate({}, PROVISIONING_QOS),
+    rejectionError: (response) => rejection(operation, response),
+  });
 }
 
 /**
@@ -220,27 +256,6 @@ function registerThing(
   certificateOwnershipToken: string,
 ): Promise<RegisterThingResponse> {
   const operation = "RegisterThing";
-  const pending = pendingResponse<RegisterThingResponse>();
-
-  const onAccepted = (error?: iotidentity.IotIdentityError, response?: RegisterThingResponse): void => {
-    if (error !== undefined) {
-      pending.fail(failure(operation, error));
-      return;
-    }
-    if (response === undefined) {
-      pending.fail(new Error(`${operation} returned an empty accepted response.`));
-      return;
-    }
-    pending.succeed(response);
-  };
-  const onRejected = (error?: iotidentity.IotIdentityError, response?: ErrorResponse): void => {
-    if (error !== undefined) {
-      pending.fail(failure(`${operation} rejection`, error));
-      return;
-    }
-    pending.fail(new Error(registerThingRejectionMessage(response)));
-  };
-
   const subscription: iotidentity.model.RegisterThingSubscriptionRequest = {
     templateName: options.templateName,
   };
@@ -250,22 +265,24 @@ function registerThing(
     parameters: { ThingName: options.deviceId },
   };
 
-  const flow = async (): Promise<RegisterThingResponse> => {
-    await identity.subscribeToRegisterThingAccepted(
-      subscription,
-      PROVISIONING_QOS,
-      onAccepted,
-    );
-    await identity.subscribeToRegisterThingRejected(
-      subscription,
-      PROVISIONING_QOS,
-      onRejected,
-    );
-    await identity.publishRegisterThing(request, PROVISIONING_QOS);
-    return await pending.promise;
-  };
-
-  return withTimeout(operation, flow, RESPONSE_TIMEOUT_MS);
+  return subscribePublishAndAwait<RegisterThingResponse>({
+    operation,
+    subscribeAccepted: (handler) =>
+      identity.subscribeToRegisterThingAccepted(
+        subscription,
+        PROVISIONING_QOS,
+        handler,
+      ),
+    subscribeRejected: (handler) =>
+      identity.subscribeToRegisterThingRejected(
+        subscription,
+        PROVISIONING_QOS,
+        handler,
+      ),
+    publish: () => identity.publishRegisterThing(request, PROVISIONING_QOS),
+    rejectionError: (response) =>
+      new Error(registerThingRejectionMessage(response)),
+  });
 }
 
 /**
@@ -316,16 +333,13 @@ export async function provisionFleetDevice(
     "Download AmazonRootCA1.pem into the configured path.",
   );
 
-  const config = iot.AwsIotMqttConnectionConfigBuilder.new_mtls_builder_from_path(
-    options.claimCertificatePath,
-    options.claimPrivateKeyPath,
-  )
-    .with_endpoint(options.endpoint)
-    .with_port(AWS_IOT_PORT)
-    .with_client_id(`claim-${randomUUID()}`)
-    .with_certificate_authority_from_path(undefined, options.rootCAPath)
-    .build();
-  const connection = new mqtt.MqttClient().new_connection(config);
+  const connection = createMtlsConnection({
+    endpoint: options.endpoint,
+    clientId: `claim-${randomUUID()}`,
+    certificatePath: options.claimCertificatePath,
+    privateKeyPath: options.claimPrivateKeyPath,
+    caPath: options.rootCAPath,
+  });
   const identity = new iotidentity.IotIdentityClient(connection);
 
   let connected = false;
@@ -371,7 +385,6 @@ export async function provisionFleetDevice(
 
     return {
       thingName: registered.thingName ?? options.deviceId,
-      certificateId: keys.certificateId ?? "unknown certificate id",
       certificatePath,
       privateKeyPath,
     };

@@ -5,7 +5,10 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 
 import { AWS_IOT_ENDPOINT_VARIABLE } from "../src/config/configuration";
-import { composeApplication } from "../src/composition";
+import {
+  composeApplication,
+  NESXPRESSED_CONFIG_VARIABLE,
+} from "../src/composition";
 import { startCli } from "../src/index";
 import { FixedClock, projectFile } from "./support/helpers";
 
@@ -67,6 +70,106 @@ async function runOneShot(args: string[], overrides: StartOverrides = {}) {
   return { code, stdout, stderr };
 }
 
+test("a global --config option selects its configuration file", async () => {
+  await withProjectConfigInConsoleMode(async (path) => {
+    const result = await runOneShot(["--config", path, "status"]);
+
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, "");
+    assert.equal(
+      (JSON.parse(result.stdout) as { event: string }).event,
+      "status",
+    );
+  });
+});
+
+test("the configuration environment variable is used without --config", async () => {
+  await withProjectConfigInConsoleMode(async (path) => {
+    const previous = process.env[NESXPRESSED_CONFIG_VARIABLE];
+    try {
+      process.env[NESXPRESSED_CONFIG_VARIABLE] = path;
+      const result = await runOneShot(["status"]);
+
+      assert.equal(result.code, 0);
+      assert.equal(result.stderr, "");
+      assert.equal(
+        (JSON.parse(result.stdout) as { event: string }).event,
+        "status",
+      );
+    } finally {
+      if (previous === undefined) {
+        delete process.env[NESXPRESSED_CONFIG_VARIABLE];
+      } else {
+        process.env[NESXPRESSED_CONFIG_VARIABLE] = previous;
+      }
+    }
+  });
+});
+
+test("--config wins over the configuration environment variable", async () => {
+  const missingPath = "/tmp/opencode/config-selected-by-cli.json";
+  const previous = process.env[NESXPRESSED_CONFIG_VARIABLE];
+  try {
+    process.env[NESXPRESSED_CONFIG_VARIABLE] = "/tmp/opencode/config-selected-by-env.json";
+    const result = await runOneShot(["--config", missingPath, "status"]);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /config-selected-by-cli/);
+    assert.doesNotMatch(result.stderr, /config-selected-by-env/);
+  } finally {
+    if (previous === undefined) {
+      delete process.env[NESXPRESSED_CONFIG_VARIABLE];
+    } else {
+      process.env[NESXPRESSED_CONFIG_VARIABLE] = previous;
+    }
+  }
+});
+
+test("help and version tolerate and forward the --config option", async () => {
+  const missingPath = "/tmp/opencode/config-does-not-exist.json";
+  for (const args of [
+    ["--config", missingPath, "--help"],
+    ["--config", missingPath, "--version"],
+  ]) {
+    const result = await runOneShot(args);
+
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, "");
+    if (args[2] === "--help") {
+      assert.match(result.stdout, /Usage: nesxpressed/);
+    } else {
+      assert.equal(result.stdout.trim(), "0.1.0");
+    }
+  }
+});
+
+test("interactive mode starts when only --config is present", async () => {
+  await withProjectConfigInConsoleMode(async (path) => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let stdout = "";
+    let stderr = "";
+    const startup = startCli(["node", "nesxpressed", "--config", path], {
+      clock: new FixedClock(),
+      input,
+      output,
+      writeOut: (text) => {
+        stdout += text;
+      },
+      writeErr: (text) => {
+        stderr += text;
+      },
+    });
+    input.end("status\nexit\n");
+
+    const code = await startup;
+    assert.equal(code, 0);
+    assert.equal(stderr, "");
+    assert.match(stdout, /Interactive mode/);
+    assert.match(stdout, /"event":"status"/);
+  });
+});
+
 test("composition root creates and validates all collaborators", async () => {
   await withProjectConfigInConsoleMode(async (path) => {
     const application = composeApplication(path, {
@@ -76,7 +179,6 @@ test("composition root creates and validates all collaborators", async () => {
     });
 
     assert.equal(application.configuration.deviceId, "nesxpressed-device-0001");
-    assert.match(application.certificate.fingerprintSha256, /^[0-9A-F:]+$/);
     assert.equal(typeof application.createProgram, "function");
   });
 });

@@ -2,6 +2,7 @@ import type { Clock } from "../clock";
 import type { CoffeeService } from "../application/coffee-service";
 import type { MachineSnapshot } from "../domain/coffee-machine";
 import { DomainError } from "../domain/errors";
+import { describe } from "../lib/errors";
 import type { mqtt } from "aws-iot-device-sdk-v2";
 
 /**
@@ -64,10 +65,6 @@ export interface DeviceShadowOptions {
   readonly clock: Clock;
   readonly writeErr: (text: string) => void;
   readonly createClientPort: ShadowClientPortFactory;
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function safeLevel(value: unknown): number | undefined {
@@ -146,7 +143,7 @@ function sameReported(
  */
 export class AwsIotDeviceShadow {
   private readonly options: DeviceShadowOptions;
-  private readonly lastReported: Array<object | undefined> = [];
+  private lastReported: object | undefined;
   private stream: ShadowDeltaStream | undefined;
   private client: ShadowClientPort | undefined;
   /** True while a cloud delta is applied, so the local observer does not double-publish. */
@@ -306,7 +303,7 @@ export class AwsIotDeviceShadow {
       return;
     }
     const reported = reportedFromSnapshot(this.options.service.snapshot());
-    const previous = this.lastReported[0];
+    const previous = this.lastReported;
     const reportedChanged = !sameReported(previous, reported);
     // The one-shot acknowledgement must still go out when the snapshot is
     // unchanged. Republishing that same snapshot would not clear desired and
@@ -320,7 +317,7 @@ export class AwsIotDeviceShadow {
       state.desired = { brew: null };
     }
     if (reportedChanged) {
-      this.lastReported[0] = reported;
+      this.lastReported = reported;
       state.reported = {
         ...reported,
         updatedAt: this.options.clock.now().toISOString(),
@@ -335,7 +332,7 @@ export class AwsIotDeviceShadow {
     } catch (error: unknown) {
       this.warn(`shadow report failed: ${describe(error)}.`);
       if (reportedChanged) {
-        this.lastReported[0] = previous;
+        this.lastReported = previous;
       }
     }
   }
