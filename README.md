@@ -57,6 +57,7 @@ Lo schema sopra è l'architettura di riferimento a fine esercizio. Lo stato attu
 | 1 | Telemetria: emulatore, invio, salvataggio e consultazione | [Sprint 1](/mds/sprint01.md) |
 | 2 | Onboarding, digital twin e console frontend | [Sprint 2](/mds/sprint02.md) |
 | 3 | Gestione utenze: Cognito, ruoli admin/user, ownership macchine | [Sprint 3](/mds/sprint03.md) |
+| 4 | Refactoring dichiarato di tutte le aree + vendita dell'usato e dati collegati | [Sprint 4](/mds/sprint04.md) |
 
 ## Decisioni tecniche
 
