@@ -8,11 +8,11 @@
 - [x] Cognito per la gestione utenti (sprint 3: gruppi admins/users, ownership macchine)
 
 **Affidabilità e qualità del codice**
-- [ ] Gestione degli errori di scrittura su DynamoDB
-- [ ] SQS DLQ come error action della topic rule telemetria
+- [x] Gestione degli errori di scrittura su DynamoDB (sprint 4: SQS DLQ come error action della topic rule)
+- [x] SQS DLQ come error action della topic rule telemetria
 - [ ] Onboarding transazionale (rollback completo in caso di fallimento)
-- [ ] Rimozione dei path hardcoded
-- [ ] Refactor helper emulatore
+- [x] Rimozione dei path hardcoded (sprint 4: flag --config + env nell'emulatore)
+- [x] Refactor helper emulatore
 
 **Infrastruttura e deploy**
 - [ ] Backend su EC2
@@ -26,9 +26,8 @@
 
 **Documentazione**
 - [ ] Flusso di generazione della documentazione (Swagger, changelog, ecc.)
-- [ ] 
-**Funzionalità del brief ancora da affrontare**
 
-- [ ] Gestione della vendita dell'usato
+**Funzionalità del brief ancora da affrontare**
+- [x] Gestione della vendita dell'usato (sprint 4: release, factory reset via shadow, audit provenance)
 - [ ] Manutenzione predittiva
 - [ ] Autodistruzione (opzionale)

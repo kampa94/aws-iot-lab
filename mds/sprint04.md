@@ -56,6 +56,7 @@ Se IoT è irraggiungibile il rilascio aborte con 503 e l'ownership resta intatta
 ### Factory reset via shadow
 Il reset viaggia come desired one-shot, come già `brew`: consumabili correnti azzerati (water, coffee), contatori di vita macchina conservati. Servono alla manutenzione predittiva e alla garanzia: sono dati della macchina, non dell'utente.
 Il desired persiste nel classic shadow: un device offline applica il reset alla riconnessione.
+Un dettaglio imparato dall'e2e: lo shadow fa merge del desired, quindi i comandi precedenti (`power`, `waterMl`) sopravvivrebbero al reset e verrebbero riapplicati al delta successivo. Il factory reset del device pubblica quindi `desired: null`, cancellando l'intera sezione: ogni comando cloud pendente muore con il reset. Comandi nello stesso delta del reset vengono ignorati.
 Race nota e accettata: venditore rilascia, compratore riscatta prima che il reset arrivi. Il reset agisce su dati macchina, il compratore non perde nulla.
 
 ### Persistenza dell'emulatore
