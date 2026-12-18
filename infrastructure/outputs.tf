@@ -44,3 +44,21 @@ output "cognito_admin_password_secret_arn" {
   description = "Secrets Manager secret with the seeded admin credentials (username, password)"
   value       = aws_secretsmanager_secret.cognito_admin.arn
 }
+
+output "onboard_db_port" {
+  description = "Port of the RDS PostgreSQL instance holding onboard_list"
+  value       = aws_db_instance.onboard.port
+}
+
+output "cognito_group_names" {
+  description = "Names of the Cognito groups for administrators and machine owners"
+  value = {
+    admins = aws_cognito_user_group.admins.name
+    users  = aws_cognito_user_group.users.name
+  }
+}
+
+output "claim_certificate_id" {
+  description = "ID of the claim certificate used for fleet provisioning"
+  value       = aws_iot_certificate.claim.id
+}

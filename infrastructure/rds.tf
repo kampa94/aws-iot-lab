@@ -26,18 +26,18 @@ resource "random_password" "onboard_db_master" {
 }
 
 resource "aws_secretsmanager_secret" "onboard_db" {
-  name = "nexpressed/onboard-db"
+  name = "${var.project}/onboard-db"
 }
 
 resource "aws_secretsmanager_secret_version" "onboard_db" {
   secret_id = aws_secretsmanager_secret.onboard_db.id
   # username and dbname mirror aws_db_instance.onboard arguments below.
   secret_string = jsonencode({
-    username = "nexpressed_app"
+    username = local.onboard_db_username
     password = random_password.onboard_db_master.result
     host     = aws_db_instance.onboard.address
     port     = 5432
-    dbname   = "onboard"
+    dbname   = local.onboard_db_name
   })
 }
 
@@ -77,14 +77,14 @@ resource "aws_vpc_security_group_ingress_rule" "onboard_db_from_internet" {
 resource "aws_db_instance" "onboard" {
   identifier     = "${var.project}-onboard"
   engine         = "postgres"
-  engine_version = "16.16"
-  instance_class = "db.t4g.micro"
+  engine_version = var.rds_engine_version
+  instance_class = var.rds_instance_class
 
   allocated_storage = 20
   storage_type      = "gp3"
 
-  db_name  = "onboard"
-  username = "nexpressed_app"
+  db_name  = local.onboard_db_name
+  username = local.onboard_db_username
   password = random_password.onboard_db_master.result
 
   db_subnet_group_name   = aws_db_subnet_group.onboard.name

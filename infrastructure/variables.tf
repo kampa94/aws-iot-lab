@@ -21,3 +21,27 @@ variable "cognito_admin_email" {
   type        = string
   default     = "admin@nexpressed.local"
 }
+
+variable "rds_engine_version" {
+  description = "PostgreSQL engine version for the onboard database"
+  type        = string
+  default     = "16.16"
+}
+
+variable "rds_instance_class" {
+  description = "Instance class for the onboard database"
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "lambda_runtime" {
+  description = "Runtime for the onboard hook Lambda function"
+  type        = string
+  default     = "nodejs22.x"
+}
+
+variable "lambda_timeout" {
+  description = "Timeout in seconds for the onboard hook Lambda function"
+  type        = number
+  default     = 10
+}

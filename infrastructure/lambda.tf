@@ -22,16 +22,7 @@ data "archive_file" "onboard_hook" {
 resource "aws_iam_role" "onboard_hook" {
   name = "${var.project}-onboard-hook"
 
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect    = "Allow"
-        Principal = { Service = "lambda.amazonaws.com" }
-        Action    = "sts:AssumeRole"
-      },
-    ]
-  })
+  assume_role_policy = local.service_assume_role_policies["lambda.amazonaws.com"]
 }
 
 # Managed basic execution policy: CloudWatch Logs only.
@@ -59,7 +50,7 @@ resource "aws_iam_role_policy" "onboard_hook_secrets" {
 resource "aws_lambda_function" "onboard_hook" {
   function_name = "${var.project}-onboard-hook"
   role          = aws_iam_role.onboard_hook.arn
-  runtime       = "nodejs22.x"
+  runtime       = var.lambda_runtime
   handler       = "index.handler"
 
   filename         = data.archive_file.onboard_hook.output_path
@@ -67,12 +58,12 @@ resource "aws_lambda_function" "onboard_hook" {
 
   memory_size = 256
   # AWS IoT abandons the hook call after 5 seconds; the margin covers retries.
-  timeout = 10
+  timeout = var.lambda_timeout
 
   environment {
     variables = {
       SECRET_ARN = aws_secretsmanager_secret.onboard_db.arn
-      DBNAME     = "onboard"
+      DBNAME     = local.onboard_db_name
     }
   }
 }
