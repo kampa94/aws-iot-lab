@@ -5,6 +5,7 @@ import {useRoute, useRouter} from "vue-router";
 import ClaimDevice from "../components/ClaimDevice.vue";
 import ErrorBanner from "../components/ErrorBanner.vue";
 import NoticeComponent from "../components/NoticeComponent.vue";
+import ReleaseDevice from "../components/ReleaseDevice.vue";
 import {
     getAggregate,
     getDevices,
@@ -80,6 +81,13 @@ function onDeviceSelect(event: Event): void {
     if (value.length > 0) {
         select(value);
     }
+}
+
+function onDeviceReleased(releasedDeviceId: string): void {
+    if (deviceId.value.trim() === releasedDeviceId) {
+        select("");
+    }
+    void loadDevices();
 }
 
 const latestState = ref<LoadState<TelemetryItem>>(idle());
@@ -345,6 +353,8 @@ onMounted(() => {
                 {{ lastUpdated ?? "Mai aggiornato in questa sessione." }}
             </p>
         </form>
+
+        <ReleaseDevice @released="onDeviceReleased" />
 
         <NoticeComponent :notice="notice" :alert="noticeAlert" atomic />
 

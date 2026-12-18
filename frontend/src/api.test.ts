@@ -14,6 +14,7 @@ import {
     getShadow,
     login,
     register,
+    releaseDevice,
     setDesiredState,
     type OnboardRow,
     type ShadowView,
@@ -32,6 +33,7 @@ const telemetryItem: TelemetryItem = {
 const onboardRow: OnboardRow = {
     deviceId: "device-001",
     status: "pending",
+    owner: null,
     createdAt: "2026-12-18T10:00:00.000Z",
     claimedAt: null,
 };
@@ -170,6 +172,37 @@ describe("api", () => {
 
         expect(requestCall(0).path).toBe("/api/devices/device%20%2F001/latest");
         expect(requestHeaders(0)).toMatchObject({Authorization: "Bearer id-token"});
+    });
+
+    it("releases a device with bearer auth and returns the onboard row", async () => {
+        useSession().setSession(session());
+        const releasedRow: OnboardRow = {
+            ...onboardRow,
+            status: "claimed",
+            claimedAt: "2026-12-18T10:00:00.000Z",
+        };
+        fetchMock.mockResolvedValue(jsonResponse(releasedRow));
+
+        const result = await releaseDevice("device /001");
+
+        expect(result).toEqual({ok: true, data: releasedRow});
+        expect(requestCall(0).path).toBe("/api/devices/device%20%2F001/release");
+        expect(requestCall(0).init?.method).toBe("POST");
+        expect(requestCall(0).init?.body).toBeUndefined();
+        expect(requestHeaders(0)).toMatchObject({Authorization: "Bearer id-token"});
+    });
+
+    it("passes through release errors", async () => {
+        useSession().setSession(session());
+        fetchMock.mockResolvedValue(jsonResponse({message: "IoT non raggiungibile"}, 503));
+
+        const result = await releaseDevice("device-001");
+
+        expect(result).toEqual({
+            ok: false,
+            error: {status: 503, message: "IoT non raggiungibile"},
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it("keeps aggregate, shadow, desired and claim paths and payloads", async () => {

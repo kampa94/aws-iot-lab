@@ -34,6 +34,7 @@ Aprire `http://localhost:5173`. Vite inoltra le richieste `/api/*` al backend su
 - Aggregati di una finestra temporale, con barre della media, whiskers min/max e tabella dei bucket.
 - Desired e reported state dello shadow, con invio dei comandi al device selezionato.
 - Riscatto di una macchina per gli utenti e gestione della onboard list per gli amministratori.
+- Rilascio della macchina selezionata per i soli utenti, con conferma e aggiornamento della lista dispositivi; il controllo è nascosto agli amministratori.
 
 La finestra iniziale degli aggregati copre le ultime 24 ore. Sono configurabili la durata del bucket in secondi e la metrica.
 

@@ -50,6 +50,7 @@ export type OnboardStatus = "pending" | "claimed";
 export interface OnboardRow {
   readonly deviceId: string;
   readonly status: OnboardStatus;
+  readonly owner: string | null;
   readonly createdAt: string;
   readonly claimedAt: string | null;
 }
@@ -509,6 +510,14 @@ export function claimDevice(
   deviceId: string,
 ): Promise<ApiResult<ClaimResult>> {
   return authorizedRequest<ClaimResult>(`${devicePath(deviceId)}/claim`, {
+    method: "POST",
+  });
+}
+
+export function releaseDevice(
+  deviceId: string,
+): Promise<ApiResult<OnboardRow>> {
+  return authorizedRequest<OnboardRow>(`${devicePath(deviceId)}/release`, {
     method: "POST",
   });
 }
