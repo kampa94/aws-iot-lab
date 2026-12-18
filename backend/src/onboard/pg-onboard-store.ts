@@ -16,12 +16,15 @@ import {createUnavailableThrower, errorMessage,} from "../lib/errors";
 import {
     CLAIM_ONBOARD_SQL,
     DELETE_ONBOARD_SQL,
+    DEVICE_OWNERSHIP_EVENTS_TABLE_SQL,
     INSERT_ONBOARD_SQL,
     isUniqueViolation,
     ONBOARD_OWNER_COLUMN_SQL,
     ONBOARD_TABLE_SQL,
     type OnboardDbRow,
     type OnboardRow,
+    RELEASE_CLAIMED_ONBOARD_SQL,
+    RELEASE_PENDING_ONBOARD_SQL,
     SELECT_ONBOARD_DEVICE_SQL,
     TAKEOVER_ONBOARD_SQL,
     toOnboardRow,
@@ -56,7 +59,11 @@ export class PgOnboardStore implements OnboardStore, OnModuleInit {
         );
         this.migration = new PgMigration(
             this.pgPool,
-            [ONBOARD_TABLE_SQL, ONBOARD_OWNER_COLUMN_SQL],
+            [
+                ONBOARD_TABLE_SQL,
+                ONBOARD_OWNER_COLUMN_SQL,
+                DEVICE_OWNERSHIP_EVENTS_TABLE_SQL,
+            ],
             (operation, error) => this.throwUnavailable(operation, error),
         );
     }
@@ -109,6 +116,19 @@ export class PgOnboardStore implements OnboardStore, OnModuleInit {
         return result.rows.map((row) => toOnboardRow(row as OnboardDbRow));
     }
 
+    public async get(deviceId: string): Promise<OnboardRow | undefined> {
+        const pool = await this.connect();
+        await this.migration.ensure();
+        let result: PgQueryResultLike;
+        try {
+            result = await pool.query(SELECT_ONBOARD_DEVICE_SQL, [deviceId]);
+        } catch (error: unknown) {
+            this.throwUnavailable("select", error);
+        }
+        const raw = result.rows[0] as OnboardDbRow | undefined;
+        return raw === undefined ? undefined : toOnboardRow(raw);
+    }
+
     public async remove(deviceId: string): Promise<boolean> {
         const pool = await this.connect();
         await this.migration.ensure();
@@ -154,6 +174,26 @@ export class PgOnboardStore implements OnboardStore, OnModuleInit {
             this.throwUnavailable("select", error);
         }
         const raw = existing.rows[0] as OnboardDbRow | undefined;
+        return raw === undefined ? undefined : toOnboardRow(raw);
+    }
+
+    public async release(
+        deviceId: string,
+        expectedOwner: string,
+        status: OnboardRow["status"],
+    ): Promise<OnboardRow | undefined> {
+        const pool = await this.connect();
+        await this.migration.ensure();
+        const sql = status === "claimed"
+            ? RELEASE_CLAIMED_ONBOARD_SQL
+            : RELEASE_PENDING_ONBOARD_SQL;
+        let result: PgQueryResultLike;
+        try {
+            result = await pool.query(sql, [deviceId, expectedOwner]);
+        } catch (error: unknown) {
+            this.throwUnavailable("release", error);
+        }
+        const raw = result.rows[0] as OnboardDbRow | undefined;
         return raw === undefined ? undefined : toOnboardRow(raw);
     }
 

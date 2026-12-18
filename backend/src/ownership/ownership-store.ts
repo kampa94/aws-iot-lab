@@ -14,9 +14,18 @@ export const SELECT_OWNERSHIP_SQL =
     "SELECT user_sub FROM device_ownership WHERE device_id = $1";
 
 export const UPSERT_OWNERSHIP_SQL =
-    "INSERT INTO device_ownership (device_id, user_sub) VALUES ($1, $2) "
+    "WITH ownership AS ("
+    + "INSERT INTO device_ownership (device_id, user_sub) VALUES ($1, $2) "
     + "ON CONFLICT (device_id) DO UPDATE SET "
-    + "user_sub = EXCLUDED.user_sub, updated_at = now()";
+    + "user_sub = EXCLUDED.user_sub, updated_at = now() "
+    + "WHERE device_ownership.user_sub IS DISTINCT FROM EXCLUDED.user_sub "
+    + "RETURNING device_id, user_sub"
+    + "), audit AS ("
+    + "INSERT INTO device_ownership_events (device_id, owner_sub, action) "
+    + "SELECT device_id, user_sub, 'assign' FROM ownership "
+    + "RETURNING event_id"
+    + ") "
+    + "SELECT device_id FROM ownership";
 
 export const LIST_OWNED_DEVICES_SQL =
     "SELECT device_id FROM device_ownership WHERE user_sub = $1 "

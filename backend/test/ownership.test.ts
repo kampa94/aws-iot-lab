@@ -12,7 +12,11 @@ import {
 
 import type {AuthUser} from "../src/auth/request-user";
 import type {BackendConfiguration} from "../src/config/configuration";
-import {DEVICE_OWNERSHIP_TABLE_SQL, type OnboardSecret} from "../src/lib/onboard";
+import {
+    DEVICE_OWNERSHIP_EVENTS_TABLE_SQL,
+    DEVICE_OWNERSHIP_TABLE_SQL,
+    type OnboardSecret,
+} from "../src/lib/onboard";
 import {DeviceOwnershipGuard} from "../src/ownership/ownership.guard";
 import type {OwnershipStore} from "../src/ownership/ownership-store";
 import {
@@ -257,7 +261,7 @@ function resultWith(rows: unknown[], rowCount?: number): PgQueryResultLike {
 
 test("PgOwnershipStore reads, upserts and lists ownership rows", async () => {
     const pool = new FakePool((sql) => {
-        if (sql === "SELECT 1" || sql === DEVICE_OWNERSHIP_TABLE_SQL) {
+        if (sql === "SELECT 1" || sql === DEVICE_OWNERSHIP_TABLE_SQL || sql === DEVICE_OWNERSHIP_EVENTS_TABLE_SQL) {
             return resultWith([]);
         }
         if (sql === SELECT_OWNERSHIP_SQL) {
@@ -276,11 +280,16 @@ test("PgOwnershipStore reads, upserts and lists ownership rows", async () => {
     assert.equal(await store.getOwner("device-001"), ownerSub);
     assert.equal(pool.queries[0]?.sql, "SELECT 1");
     assert.equal(pool.queries[1]?.sql, DEVICE_OWNERSHIP_TABLE_SQL);
-    assert.equal(pool.queries[2]?.sql, SELECT_OWNERSHIP_SQL);
-    assert.deepEqual(pool.queries[2]?.values, ["device-001"]);
+    assert.equal(pool.queries[2]?.sql, DEVICE_OWNERSHIP_EVENTS_TABLE_SQL);
+    assert.equal(pool.queries[3]?.sql, SELECT_OWNERSHIP_SQL);
+    assert.deepEqual(pool.queries[3]?.values, ["device-001"]);
     await store.setOwner("device-001", otherSub);
-    assert.match(pool.queries[3]?.sql ?? "", /^INSERT INTO device_ownership/);
-    assert.match(pool.queries[3]?.sql ?? "", /ON CONFLICT \(device_id\) DO UPDATE/);
+    assert.match(pool.queries[4]?.sql ?? "", /^WITH ownership AS \(INSERT INTO device_ownership/);
+    assert.match(pool.queries[4]?.sql ?? "", /ON CONFLICT \(device_id\) DO UPDATE/);
+    assert.deepEqual(pool.queries[4]?.values, ["device-001", otherSub]);
+    assert.ok(UPSERT_OWNERSHIP_SQL.includes("INSERT INTO device_ownership_events"));
+    assert.ok(UPSERT_OWNERSHIP_SQL.includes("'assign'"));
+    assert.ok(UPSERT_OWNERSHIP_SQL.includes("IS DISTINCT FROM EXCLUDED.user_sub"));
     assert.deepEqual(await store.listOwnedDevices(ownerSub), [
         "device-002",
         "device-001",
@@ -289,7 +298,7 @@ test("PgOwnershipStore reads, upserts and lists ownership rows", async () => {
 
 test("PgOwnershipStore returns no owner when the table has no row", async () => {
     const pool = new FakePool((sql) => {
-        if (sql === "SELECT 1" || sql === DEVICE_OWNERSHIP_TABLE_SQL) {
+        if (sql === "SELECT 1" || sql === DEVICE_OWNERSHIP_TABLE_SQL || sql === DEVICE_OWNERSHIP_EVENTS_TABLE_SQL) {
             return resultWith([]);
         }
         assert.equal(sql, SELECT_OWNERSHIP_SQL);

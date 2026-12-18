@@ -36,6 +36,15 @@ export const DEVICE_OWNERSHIP_TABLE_SQL =
     + "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
     + "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())";
 
+/** Ownership provenance; written atomically with each ownership transition. */
+export const DEVICE_OWNERSHIP_EVENTS_TABLE_SQL =
+    "CREATE TABLE IF NOT EXISTS device_ownership_events ("
+    + "event_id BIGSERIAL PRIMARY KEY, "
+    + "device_id TEXT NOT NULL, "
+    + "owner_sub TEXT NOT NULL, "
+    + "action TEXT NOT NULL CHECK (action IN ('claim','release','assign')), "
+    + "occurred_at TIMESTAMPTZ NOT NULL DEFAULT now())";
+
 export const INSERT_ONBOARD_SQL =
     "INSERT INTO onboard_list (device_id, owner) VALUES ($1, $2) "
     + "RETURNING device_id, status, owner, created_at, claimed_at";
@@ -46,10 +55,16 @@ export const SELECT_ONBOARD_SQL =
     + "ORDER BY created_at DESC, device_id ASC";
 
 export const CLAIM_ONBOARD_SQL =
-    "UPDATE onboard_list SET owner = $2 "
-    + "WHERE device_id = $1 AND status = 'pending' "
-    + "AND (owner IS NULL OR owner = $2) "
-    + "RETURNING device_id, status, owner, created_at, claimed_at";
+    "WITH claimed AS ("
+    + "UPDATE onboard_list SET owner = $2 "
+    + "WHERE device_id = $1 AND status = 'pending' AND owner IS NULL "
+    + "RETURNING device_id, status, owner, created_at, claimed_at"
+    + "), audit AS ("
+    + "INSERT INTO device_ownership_events (device_id, owner_sub, action) "
+    + "SELECT device_id, $2, 'claim' FROM claimed "
+    + "RETURNING event_id"
+    + ") "
+    + "SELECT device_id, status, owner, created_at, claimed_at FROM claimed";
 
 /**
  * Takes over an already-claimed row that has no owner, in one statement:
@@ -69,6 +84,11 @@ export const TAKEOVER_ONBOARD_SQL =
     + "ON CONFLICT (device_id) DO UPDATE "
     + "SET user_sub = EXCLUDED.user_sub, updated_at = now() "
     + "RETURNING device_id"
+    + "), audit AS ("
+    + "INSERT INTO device_ownership_events (device_id, owner_sub, action) "
+    + "SELECT device_id, $2, 'claim' FROM claimed "
+    + "WHERE EXISTS (SELECT 1 FROM ownership) "
+    + "RETURNING event_id"
     + ") "
     + "SELECT device_id, status, owner, created_at, claimed_at FROM claimed";
 
@@ -81,6 +101,50 @@ export const UPSERT_DEVICE_OWNERSHIP_SQL =
 export const SELECT_ONBOARD_DEVICE_SQL =
     "SELECT device_id, status, owner, created_at, claimed_at "
     + "FROM onboard_list WHERE device_id = $1";
+
+/**
+ * Releases a claimed row only if its owner is still the one checked before
+ * the shadow reset. previous_owner is read through the UPDATE RETURNING
+ * clause and feeds the audit row in the same atomic statement.
+ */
+export const RELEASE_CLAIMED_ONBOARD_SQL =
+    "WITH releasable AS ("
+    + "SELECT device_id, owner FROM onboard_list "
+    + "WHERE device_id = $1 AND status = 'claimed' AND owner = $2 "
+    + "FOR UPDATE"
+    + "), released AS ("
+    + "UPDATE onboard_list AS target SET owner = NULL "
+    + "FROM releasable WHERE target.device_id = releasable.device_id "
+    + "RETURNING target.device_id, target.status, target.owner, "
+    + "target.created_at, target.claimed_at, releasable.owner AS previous_owner"
+    + "), ownership AS ("
+    + "DELETE FROM device_ownership AS ownership USING released "
+    + "WHERE ownership.device_id = released.device_id "
+    + "RETURNING ownership.device_id"
+    + "), audit AS ("
+    + "INSERT INTO device_ownership_events (device_id, owner_sub, action) "
+    + "SELECT device_id, previous_owner, 'release' FROM released "
+    + "RETURNING event_id"
+    + ") "
+    + "SELECT device_id, status, owner, created_at, claimed_at FROM released";
+
+/** Cancels a pending reservation and audits its cleared owner atomically. */
+export const RELEASE_PENDING_ONBOARD_SQL =
+    "WITH releasable AS ("
+    + "SELECT device_id, owner FROM onboard_list "
+    + "WHERE device_id = $1 AND status = 'pending' AND owner = $2 "
+    + "FOR UPDATE"
+    + "), released AS ("
+    + "UPDATE onboard_list AS target SET owner = NULL "
+    + "FROM releasable WHERE target.device_id = releasable.device_id "
+    + "RETURNING target.device_id, target.status, target.owner, "
+    + "target.created_at, target.claimed_at, releasable.owner AS previous_owner"
+    + "), audit AS ("
+    + "INSERT INTO device_ownership_events (device_id, owner_sub, action) "
+    + "SELECT device_id, previous_owner, 'release' FROM released "
+    + "RETURNING event_id"
+    + ") "
+    + "SELECT device_id, status, owner, created_at, claimed_at FROM released";
 
 export const DELETE_ONBOARD_SQL =
     "DELETE FROM onboard_list WHERE device_id = $1";

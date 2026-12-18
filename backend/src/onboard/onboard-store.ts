@@ -25,6 +25,7 @@ export class OnboardConflictError extends Error {
 export interface OnboardStore {
     insert(deviceId: string, owner: string | null): Promise<OnboardRow>;
     list(): Promise<OnboardRow[]>;
+    get(deviceId: string): Promise<OnboardRow | undefined>;
     remove(deviceId: string): Promise<boolean>;
     /**
      * Claims a pending row for userSub, or takes over a claimed row without
@@ -33,6 +34,16 @@ export interface OnboardStore {
      * not listed.
      */
     claim(deviceId: string, userSub: string): Promise<OnboardRow | undefined>;
+    /**
+     * Clears expectedOwner and records the release atomically. The status and
+     * owner predicates prevent a concurrent transition from being overwritten.
+     * Undefined means the row changed after the caller's preflight read.
+     */
+    release(
+        deviceId: string,
+        expectedOwner: string,
+        status: OnboardRow["status"],
+    ): Promise<OnboardRow | undefined>;
     /**
      * Rewrites the device_ownership row of deviceId to userSub, replacing a
      * missing or stale owner left by a previous reset; idempotent.

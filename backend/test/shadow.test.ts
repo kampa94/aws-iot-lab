@@ -65,6 +65,7 @@ test("parseDesiredState accepts whitelisted fields and rejects the rest", () => 
     assert.deepEqual(parseDesiredState({waterMl: 0}), {waterMl: 0});
     assert.deepEqual(parseDesiredState({coffeeG: 250}), {coffeeG: 250});
     assert.deepEqual(parseDesiredState({brew: true}), {brew: true});
+    assert.deepEqual(parseDesiredState({reset: true}), {reset: true});
 
     for (const invalid of [
         undefined,
@@ -78,6 +79,8 @@ test("parseDesiredState accepts whitelisted fields and rejects the rest", () => 
         {waterMl: -1},
         {coffeeG: Number.MAX_SAFE_INTEGER + 1},
         {brew: false},
+        {reset: false},
+        {reset: "x"},
     ]) {
         assert.throws(
             () => parseDesiredState(invalid),

@@ -7,7 +7,10 @@ import {
     type PgPoolLike,
 } from "../db/pg-pool.service";
 import {createUnavailableThrower} from "../lib/errors";
-import {DEVICE_OWNERSHIP_TABLE_SQL} from "../lib/onboard";
+import {
+    DEVICE_OWNERSHIP_EVENTS_TABLE_SQL,
+    DEVICE_OWNERSHIP_TABLE_SQL,
+} from "../lib/onboard";
 import {PgMigration} from "../lib/pg-migration";
 import {
     LIST_OWNED_DEVICES_SQL,
@@ -38,7 +41,7 @@ export class PgOwnershipStore implements OwnershipStore {
         );
         this.migration = new PgMigration(
             this.pgPool,
-            [DEVICE_OWNERSHIP_TABLE_SQL],
+            [DEVICE_OWNERSHIP_TABLE_SQL, DEVICE_OWNERSHIP_EVENTS_TABLE_SQL],
             (operation, error) => this.throwUnavailable(operation, error),
         );
     }

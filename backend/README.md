@@ -42,8 +42,8 @@ Il file `.env` è ignorato da Git e non deve essere committato.
 | `TELEMETRY_TABLE` | `nexpressed-telemetry` | Nome della tabella esistente. |
 | `COGNITO_USER_POOL_ID` | _(obbligatoria)_ | User pool che firma i JWT. Obbligatoria: l'avvio fallisce senza. |
 | `COGNITO_CLIENT_ID` | _(obbligatoria)_ | App client usato per login e registrazione. Obbligatoria: l'avvio fallisce senza. |
-| `ONBOARD_DB_SECRET_ARN` | _(assente)_ | ARN del secret Secrets Manager con le credenziali RDS in JSON (`username`, `password`, `host`, `port`, `dbname`). Senza questa variabile le rotte `/onboard-list` e le verifiche ownership rispondono 503. |
-| `IOT_DATA_ENDPOINT` | _(assente)_ | Endpoint data plane IoT per lo shadow; senza questa variabile le rotte shadow rispondono 503. |
+| `ONBOARD_DB_SECRET_ARN` | _(assente)_ | ARN del secret Secrets Manager con le credenziali RDS in JSON (`username`, `password`, `host`, `port`, `dbname`). Senza questa variabile le rotte onboard/release e le verifiche ownership rispondono 503. |
+| `IOT_DATA_ENDPOINT` | _(assente)_ | Endpoint data plane IoT per lo shadow; senza questa variabile le rotte shadow e il rilascio di righe `claimed` rispondono 503. |
 | `PORT` | `3000` | Porta di ascolto HTTP, da 1 a 65535. |
 
 Se richiesto dall'ambiente, `.env` può anche contenere
@@ -80,8 +80,9 @@ npm test
 Il comando compila sorgenti e test, poi esegue `node:test` sui file in `dist`.
 I test coprono validazione, costruzione delle query, paginazione e aggregazioni,
 il proxy Cognito (client fake), i guard JWT e ruoli (verifier fake), il filtro
-ownership (store fake), più i moduli onboard-list e ownership con Postgres e
-Secrets Manager mockati; non richiedono credenziali AWS né un database.
+ownership (store fake), più i moduli onboard-list, ownership e release con
+Postgres, Secrets Manager e shadow client mockati; non richiedono credenziali
+AWS né un database.
 
 ## Autenticazione
 
@@ -166,6 +167,8 @@ Due gruppi Cognito alimentano i guard:
   assegna e riassegna le macchine con `PUT /devices/:deviceId/owner`.
 - `users`: vede e comanda solo le macchine che gli appartengono
   (riga in `device_ownership` con `user_sub` pari al proprio sub Cognito).
+  Può anche rilasciare la propria prenotazione `pending`, verificata su
+  `onboard_list.owner` perché la riga ownership nasce solo al provisioning.
 
 L'ownership vive in Postgres (`device_ownership`, creata da
 `infrastructure/lambdas/onboard-hook/schema.sql`): una macchina ha un solo
@@ -245,6 +248,76 @@ Risposta 200; `owner` è il sub Cognito risolto:
 { "deviceId": "device-001", "owner": "9d0c0f16-8e9a-4f2d-a1b2-c3d4e5f60718" }
 ```
 
+Ogni assegnazione o riassegnazione effettiva scrive anche un evento `assign`
+nella tabella di provenance; una riassegnazione allo stesso owner è idempotente
+e non aggiunge eventi.
+
+### Rilascio macchina (vendita dell'usato)
+
+```bash
+curl -s -X POST http://localhost:3000/devices/device-001/release \
+  -H "Authorization: Bearer $ID_TOKEN"
+```
+
+La risposta è 200 con la stessa shape della riga onboard restituita da claim;
+dopo il rilascio `owner` è `null`:
+
+```json
+{
+  "deviceId": "device-001",
+  "status": "claimed",
+  "owner": null,
+  "createdAt": "2026-12-11T10:00:00.000Z",
+  "claimedAt": "2026-12-11T11:00:00.000Z"
+}
+```
+
+Gli `users` rilasciano solo le righe il cui `owner` è il proprio sub Cognito;
+gli `admins` possono rilasciare qualunque owner. Ci sono due casi:
+
+- riga `claimed`: il backend scrive prima il desired `{ "reset": true }` nello
+  shadow, poi in un'unica operazione atomica Postgres pone
+  `onboard_list.owner = NULL`, elimina la riga `device_ownership` e inserisce
+  l'evento `release` con il sub del precedente proprietario;
+- prenotazione `pending`: nessuna scrittura shadow, perché il device non è
+  provisioned; la stessa operazione atomica annulla l'owner e registra
+  l'evento `release`. La ownership viene verificata dal servizio su
+  `onboard_list`, non da `DeviceOwnershipGuard`, perché in questo caso la riga
+  `device_ownership` non esiste ancora.
+
+Se la riga è già senza owner, in qualunque stato, la risposta è 200 idempotente:
+nessun reset, mutazione o evento. Riga assente → 404 con lo stesso messaggio di
+claim; riga di un altro utente → 403; `deviceId` invalido → 400.
+
+Se la scrittura shadow fallisce, il rilascio risponde 503 prima di qualunque
+mutazione Postgres: ownership e audit restano invariati. Il caso residuo
+accettato è un errore Postgres successivo al reset: la macchina può restare
+reset ma ancora intestata; un retry completa il rilascio.
+
+#### Provenance ownership
+
+Il bootstrap crea in modo idempotente `device_ownership_events` insieme alle
+altre tabelle Postgres, senza modifiche all'infrastruttura:
+
+```sql
+device_ownership_events(
+  event_id BIGSERIAL PRIMARY KEY,
+  device_id TEXT NOT NULL,
+  owner_sub TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('claim','release','assign')),
+  occurred_at TIMESTAMPTZ NOT NULL DEFAULT now()
+)
+```
+
+Gli eventi `claim` e `assign` registrano il nuovo owner; `release` registra
+l'owner rimosso. Gli inserimenti avvengono nella stessa operazione atomica
+della transizione per prenotazione, takeover, assegnazione admin e rilascio.
+Le chiamate idempotenti senza cambiamenti non producono eventi.
+
+Gap dichiarato: l'hook Lambda di provisioning non scrive ancora in questa
+tabella. L'ownership creata automaticamente al provisioning resta quindi senza
+evento di audit in questo sprint.
+
 ### Ultimo record di un device
 
 ```bash
@@ -317,8 +390,12 @@ curl -s -X PUT http://localhost:3000/devices/device-001/shadow/desired \
 ```
 
 Legge lo classic shadow IoT Core e imposta il desired (campi ammessi
-`power`, `waterMl`, `coffeeG`, `brew`); l'emulatore applica il delta via MQTT e
-aggiorna il reported.
+`power`, `waterMl`, `coffeeG`, `brew`, `reset`); l'emulatore applica il delta
+via MQTT e aggiorna il reported. `brew` e `reset` sono one-shot e accettano solo
+`true`. Il desired `reset` azzera i consumabili correnti (`waterMl`, `coffeeG`)
+ma conserva i contatori di vita macchina; resta nello classic shadow, quindi un
+device offline lo applica alla riconnessione. Il proprietario può inviarlo anche
+direttamente con `PUT /devices/:deviceId/shadow/desired`.
 
 ### Onboard list (admin)
 

@@ -7,16 +7,18 @@ export type DesiredPower = "on" | "off";
  * - power: switch the machine on or off;
  * - waterMl: target water level in the tank (absolute, ml);
  * - coffeeG: target coffee amount in the container (absolute, g);
- * - brew: one-shot espresso request, consumed by the device when honored.
+ * - brew: one-shot espresso request, consumed by the device when honored;
+ * - reset: one-shot factory reset of consumables, preserving life counters.
  */
 export interface DesiredState {
     readonly power?: DesiredPower;
     readonly waterMl?: number;
     readonly coffeeG?: number;
     readonly brew?: true;
+    readonly reset?: true;
 }
 
-const DESIRED_KEYS = ["power", "waterMl", "coffeeG", "brew"] as const;
+const DESIRED_KEYS = ["power", "waterMl", "coffeeG", "brew", "reset"] as const;
 
 /** Generous hard bound: the device enforces its own tank capacity. */
 const MAX_LEVEL = 1_000_000;
@@ -79,15 +81,26 @@ export function parseDesiredState(value: unknown): DesiredState {
         brew = true;
     }
 
+    let reset: true | undefined;
+    if (Object.hasOwn(source, "reset")) {
+        if (source.reset !== true) {
+            throw new ValidationError(
+                'Desired state field "reset" accepts only true.',
+            );
+        }
+        reset = true;
+    }
+
     if (
         power === undefined
         && waterMl === undefined
         && coffeeG === undefined
         && brew === undefined
+        && reset === undefined
     ) {
         throw new ValidationError(
             'Desired state must include at least one field among '
-            + '"power", "waterMl", "coffeeG" and "brew".',
+            + '"power", "waterMl", "coffeeG", "brew" and "reset".',
         );
     }
 
@@ -96,5 +109,6 @@ export function parseDesiredState(value: unknown): DesiredState {
         ...(waterMl === undefined ? {} : {waterMl}),
         ...(coffeeG === undefined ? {} : {coffeeG}),
         ...(brew === undefined ? {} : {brew}),
+        ...(reset === undefined ? {} : {reset}),
     };
 }
