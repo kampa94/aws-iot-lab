@@ -92,11 +92,19 @@ export interface ApiError {
 export const NETWORK_ERROR_MESSAGE =
   "Backend non raggiungibile. Verificare che il servizio sia avviato.";
 export const REQUEST_TIMEOUT_MESSAGE = "Tempo scaduto (10 s).";
-export const TELEMETRY_LIMIT = 100;
 
 const INVALID_RESPONSE_MESSAGE =
   "Risposta del backend di autenticazione non valida.";
 const AUTH_PATH_PREFIX = "/api/auth/";
+const AUTH_PATHS = {
+  login: `${AUTH_PATH_PREFIX}login`,
+  refresh: `${AUTH_PATH_PREFIX}refresh`,
+  newPassword: `${AUTH_PATH_PREFIX}new-password`,
+  register: `${AUTH_PATH_PREFIX}register`,
+} as const;
+const HEALTH_PATH = "/api/health";
+const DEVICES_PATH = "/api/devices";
+const ONBOARD_LIST_PATH = "/api/onboard-list";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -209,7 +217,7 @@ async function refreshSession(): Promise<boolean> {
     return false;
   }
   const result = await performRequest<unknown>(
-    "/api/auth/refresh",
+    AUTH_PATHS.refresh,
     { method: "POST", body: { refreshToken: current.tokens.refreshToken } },
     false,
   );
@@ -238,6 +246,16 @@ async function request<T>(
   options: RequestOptions = {},
 ): Promise<ApiResult<T>> {
   return performRequest<T>(path, options, true);
+}
+
+function authorizedRequest<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<ApiResult<T>> {
+  return request<T>(path, {
+    ...options,
+    headers: { ...authHeaders(), ...options.headers },
+  });
 }
 
 async function performRequest<T>(
@@ -344,7 +362,7 @@ export async function login(
   email: string,
   password: string,
 ): Promise<LoginOutcome> {
-  const result = await request<unknown>("/api/auth/login", {
+  const result = await request<unknown>(AUTH_PATHS.login, {
     method: "POST",
     body: { email, password },
   });
@@ -375,7 +393,7 @@ export async function completeNewPassword(
   challengeSession: string,
   newPassword: string,
 ): Promise<ApiResult<Session>> {
-  const result = await request<unknown>("/api/auth/new-password", {
+  const result = await request<unknown>(AUTH_PATHS.newPassword, {
     method: "POST",
     body: { email, session: challengeSession, newPassword },
   });
@@ -397,39 +415,26 @@ export function register(
   email: string,
   password: string,
 ): Promise<ApiResult<RegisterResult>> {
-  return request<RegisterResult>("/api/auth/register", {
+  return request<RegisterResult>(AUTH_PATHS.register, {
     method: "POST",
     body: { email, password },
   });
 }
 
 function devicePath(deviceId: string): string {
-  return `/api/devices/${encodeURIComponent(deviceId)}`;
+  return `${DEVICES_PATH}/${encodeURIComponent(deviceId)}`;
+}
+
+function onboardDevicePath(deviceId: string): string {
+  return `${ONBOARD_LIST_PATH}/${encodeURIComponent(deviceId)}`;
 }
 
 export function getHealth(): Promise<ApiResult<HealthResponse>> {
-  return request<HealthResponse>("/api/health");
+  return request<HealthResponse>(HEALTH_PATH);
 }
 
 export function getLatest(deviceId: string): Promise<ApiResult<TelemetryItem>> {
-  return request<TelemetryItem>(`${devicePath(deviceId)}/latest`, {
-    headers: authHeaders(),
-  });
-}
-
-export function getTelemetry(
-  deviceId: string,
-  from: string,
-  to: string,
-): Promise<ApiResult<TelemetryResponse>> {
-  const query = new URLSearchParams({
-    from,
-    to,
-    limit: String(TELEMETRY_LIMIT),
-  });
-  return request<TelemetryResponse>(`${devicePath(deviceId)}/telemetry?${query}`, {
-    headers: authHeaders(),
-  });
+  return authorizedRequest<TelemetryItem>(`${devicePath(deviceId)}/latest`);
 }
 
 export function getAggregate(
@@ -439,9 +444,8 @@ export function getAggregate(
   bucket: number,
 ): Promise<ApiResult<AggregateResponse>> {
   const query = new URLSearchParams({ from, to, bucket: String(bucket) });
-  return request<AggregateResponse>(
+  return authorizedRequest<AggregateResponse>(
     `${devicePath(deviceId)}/telemetry/aggregate?${query}`,
-    { headers: authHeaders() },
   );
 }
 
@@ -453,9 +457,7 @@ export function isValidDeviceId(deviceId: string): boolean {
 
 /** The backend returns the rows array; the UI keeps the `{items}` view model. */
 export async function getOnboardList(): Promise<ApiResult<OnboardListResponse>> {
-  const result = await request<readonly OnboardRow[]>("/api/onboard-list", {
-    headers: authHeaders(),
-  });
+  const result = await authorizedRequest<readonly OnboardRow[]>(ONBOARD_LIST_PATH);
   if (!result.ok) {
     return result;
   }
@@ -463,17 +465,14 @@ export async function getOnboardList(): Promise<ApiResult<OnboardListResponse>> 
 }
 
 export function getDevices(): Promise<ApiResult<DevicesResult>> {
-  return request<DevicesResult>("/api/devices", {
-    headers: authHeaders(),
-  });
+  return authorizedRequest<DevicesResult>(DEVICES_PATH);
 }
 
 export function addOnboardDevice(
   deviceId: string,
 ): Promise<ApiResult<OnboardRow>> {
-  return request<OnboardRow>("/api/onboard-list", {
+  return authorizedRequest<OnboardRow>(ONBOARD_LIST_PATH, {
     method: "POST",
-    headers: authHeaders(),
     body: { deviceId },
   });
 }
@@ -481,25 +480,21 @@ export function addOnboardDevice(
 export function deleteOnboardDevice(
   deviceId: string,
 ): Promise<ApiResult<undefined>> {
-  return request<undefined>(
-    `/api/onboard-list/${encodeURIComponent(deviceId)}`,
-    { method: "DELETE", headers: authHeaders() },
-  );
+  return authorizedRequest<undefined>(onboardDevicePath(deviceId), {
+    method: "DELETE",
+  });
 }
 
 export function getShadow(deviceId: string): Promise<ApiResult<ShadowView>> {
-  return request<ShadowView>(`${devicePath(deviceId)}/shadow`, {
-    headers: authHeaders(),
-  });
+  return authorizedRequest<ShadowView>(`${devicePath(deviceId)}/shadow`);
 }
 
 export function setDesiredState(
   deviceId: string,
   desired: DesiredInput,
 ): Promise<ApiResult<ShadowView>> {
-  return request<ShadowView>(`${devicePath(deviceId)}/shadow/desired`, {
+  return authorizedRequest<ShadowView>(`${devicePath(deviceId)}/shadow/desired`, {
     method: "PUT",
-    headers: authHeaders(),
     body: desired,
   });
 }
@@ -513,8 +508,7 @@ export interface ClaimResult {
 export function claimDevice(
   deviceId: string,
 ): Promise<ApiResult<ClaimResult>> {
-  return request<ClaimResult>(`${devicePath(deviceId)}/claim`, {
+  return authorizedRequest<ClaimResult>(`${devicePath(deviceId)}/claim`, {
     method: "POST",
-    headers: authHeaders(),
   });
 }

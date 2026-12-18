@@ -4,6 +4,7 @@ import {RouterLink, RouterView, useRouter} from "vue-router";
 
 import StatusPill from "./components/StatusPill.vue";
 import {getHealth} from "./api";
+import {COGNITO_GROUPS} from "./constants";
 import {useDevice} from "./composables/useDevice";
 import {useSession} from "./composables/useSession";
 import {useTheme} from "./composables/useTheme";
@@ -16,9 +17,16 @@ const {deviceId} = useDevice();
 const NAV_ITEMS = [
     {to: "/", label: "Dispositivo"},
     {to: "/comandi", label: "Comandi"},
-    {to: "/statistiche", label: "Statistiche"},
     {to: "/admin", label: "Admin"},
 ] as const;
+
+const isAdmin = computed(() => {
+    const current = session.value;
+    return current !== null && current.user.groups.includes(COGNITO_GROUPS.admins);
+});
+const navItems = computed(() =>
+    NAV_ITEMS.filter((item) => item.to !== "/admin" || isAdmin.value),
+);
 
 const HEALTH_POLL_MS = 30_000;
 
@@ -60,6 +68,32 @@ async function pollHealth(): Promise<void> {
     }
 }
 
+function stopHealthPolling(): void {
+    if (healthTimer !== undefined) {
+        clearInterval(healthTimer);
+        healthTimer = undefined;
+    }
+}
+
+function startHealthPolling(): void {
+    stopHealthPolling();
+    if (document.hidden) {
+        return;
+    }
+    void pollHealth();
+    healthTimer = setInterval(() => {
+        void pollHealth();
+    }, HEALTH_POLL_MS);
+}
+
+function handleVisibilityChange(): void {
+    if (document.hidden) {
+        stopHealthPolling();
+    } else {
+        startHealthPolling();
+    }
+}
+
 const sidebarOpen = ref(false);
 
 function toggleSidebar(): void {
@@ -71,16 +105,13 @@ function closeSidebar(): void {
 }
 
 onMounted(() => {
-    void pollHealth();
-    healthTimer = setInterval(() => {
-        void pollHealth();
-    }, HEALTH_POLL_MS);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    startHealthPolling();
 });
 
 onBeforeUnmount(() => {
-    if (healthTimer !== undefined) {
-        clearInterval(healthTimer);
-    }
+    stopHealthPolling();
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
 });
 </script>
 
@@ -95,7 +126,7 @@ onBeforeUnmount(() => {
             </div>
             <nav class="sidebar-nav">
                 <RouterLink
-                    v-for="item in NAV_ITEMS"
+                    v-for="item in navItems"
                     :key="item.to"
                     :to="item.to"
                     class="sidebar-link"

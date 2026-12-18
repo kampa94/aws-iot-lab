@@ -3,6 +3,8 @@ import {onMounted, ref} from "vue";
 import {useRoute, useRouter} from "vue-router";
 
 import {completeNewPassword, login} from "../api";
+import NoticeComponent from "../components/NoticeComponent.vue";
+import {useNotice} from "../composables/useNotice";
 import {useSession, type Session} from "../composables/useSession";
 
 const REGISTERED_MESSAGE = "Registrazione riuscita. Accedi con le tue credenziali.";
@@ -18,13 +20,7 @@ const newPassword = ref("");
 const challengeEmail = ref("");
 const challengeSession = ref("");
 const submitting = ref(false);
-const notice = ref<string | null>(null);
-const noticeAlert = ref(false);
-
-function showNotice(message: string, alert: boolean): void {
-    notice.value = message;
-    noticeAlert.value = alert;
-}
+const {notice, noticeAlert, showNotice, clearNotice} = useNotice();
 
 onMounted(() => {
     if (route.query["registered"] !== "1") {
@@ -48,7 +44,7 @@ async function submitLogin(): Promise<void> {
         showNotice("Inserire email e password.", true);
         return;
     }
-    notice.value = null;
+    clearNotice();
     submitting.value = true;
     const outcome = await login(mail, password.value);
     submitting.value = false;
@@ -75,7 +71,7 @@ async function submitNewPassword(): Promise<void> {
         showNotice("Inserire la nuova password.", true);
         return;
     }
-    notice.value = null;
+    clearNotice();
     submitting.value = true;
     const result = await completeNewPassword(
         challengeEmail.value,
@@ -97,7 +93,7 @@ function backToCredentials(): void {
     challengeSession.value = "";
     newPassword.value = "";
     password.value = "";
-    notice.value = null;
+    clearNotice();
 }
 </script>
 
@@ -174,9 +170,7 @@ function backToCredentials(): void {
                 </button>
             </form>
 
-            <div v-if="notice !== null" aria-live="polite" aria-atomic="true">
-                <p class="empty-state" :role="noticeAlert ? 'alert' : undefined">{{ notice }}</p>
-            </div>
+            <NoticeComponent :notice="notice" :alert="noticeAlert" atomic />
 
             <p class="section-note">
                 I token restano solo in memoria: al refresh della pagina serve di nuovo l'accesso.

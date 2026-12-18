@@ -1,11 +1,6 @@
 import type { AggregateMetric, TelemetryBucket } from "./api";
 import { formatChartTimestamp, formatNumber } from "./formatting";
 
-export interface SparklinePoint {
-  readonly timestamp: string;
-  readonly value: number;
-}
-
 const METRIC_PRESENTATION: Readonly<
   Record<AggregateMetric, { readonly label: string; readonly unit: string }>
 > = {
@@ -30,79 +25,6 @@ function coordinate(value: number): string {
 
 function emptyChart(label: string, message: string): string {
   return `<svg class="chart" viewBox="0 0 760 220" role="img" aria-label="${escapeMarkup(label)}"><title>${escapeMarkup(label)}</title><text class="chart-empty" x="380" y="110" text-anchor="middle">${escapeMarkup(message)}</text></svg>`;
-}
-
-export function sparkline(points: readonly SparklinePoint[]): string {
-  const validPoints = points
-    .flatMap((point) => {
-      const time = Date.parse(point.timestamp);
-      return Number.isFinite(time) && Number.isFinite(point.value)
-        ? [{ time, value: point.value }]
-        : [];
-    })
-    .sort((left, right) => left.time - right.time);
-
-  const first = validPoints[0];
-  const last = validPoints.at(-1);
-  if (first === undefined || last === undefined) {
-    return emptyChart("Andamento temperatura", "Nessuna temperatura disponibile");
-  }
-
-  const width = 760;
-  const height = 220;
-  const margin = { top: 22, right: 24, bottom: 42, left: 64 };
-  const plotWidth = width - margin.left - margin.right;
-  const plotHeight = height - margin.top - margin.bottom;
-  const values = validPoints.map((point) => point.value);
-  const minimum = Math.min(...values);
-  const maximum = Math.max(...values);
-  const summary = `Temperatura: ${validPoints.length} punti, da ${formatNumber(minimum)} a ${formatNumber(maximum)} °C`;
-  const rangeDescription = `Intervallo dati: da ${formatNumber(minimum)} a ${formatNumber(maximum)} °C.`;
-  const padding =
-    minimum === maximum
-      ? Math.max(Math.abs(minimum) * 0.05, 1)
-      : (maximum - minimum) * 0.1;
-  const domainMinimum = minimum - padding;
-  const domainMaximum = maximum + padding;
-  const timeSpan = last.time - first.time;
-
-  const x = (time: number): number =>
-    timeSpan === 0
-      ? margin.left + plotWidth / 2
-      : margin.left + ((time - first.time) / timeSpan) * plotWidth;
-  const y = (value: number): number =>
-    margin.top +
-    ((domainMaximum - value) / (domainMaximum - domainMinimum)) * plotHeight;
-
-  const path = validPoints
-    .map(
-      (point, index) =>
-        `${index === 0 ? "M" : "L"} ${coordinate(x(point.time))} ${coordinate(y(point.value))}`,
-    )
-    .join(" ");
-  const pointMarkup = validPoints
-    .map(
-      (point) =>
-        `<circle class="sparkline-point" cx="${coordinate(x(point.time))}" cy="${coordinate(y(point.value))}" r="2.5"><title>${escapeMarkup(formatChartTimestamp(new Date(point.time).toISOString()))}: ${escapeMarkup(formatNumber(point.value))} °C</title></circle>`,
-    )
-    .join("");
-
-  const tickValues = minimum === maximum ? [minimum] : [maximum, minimum];
-  const ticks = tickValues
-    .map((value) => {
-      const tickY = y(value);
-      return `<line class="chart-grid" x1="${margin.left}" y1="${coordinate(tickY)}" x2="${width - margin.right}" y2="${coordinate(tickY)}"></line><text class="chart-label" x="${margin.left - 10}" y="${coordinate(tickY)}" text-anchor="end" dominant-baseline="middle">${escapeMarkup(formatNumber(value))} °C</text>`;
-    })
-    .join("");
-
-  const firstLabel = formatChartTimestamp(new Date(first.time).toISOString());
-  const lastLabel = formatChartTimestamp(new Date(last.time).toISOString());
-  const timeLabels =
-    validPoints.length === 1
-      ? `<text class="chart-label" x="${coordinate(x(first.time))}" y="${height - 12}" text-anchor="middle">${escapeMarkup(firstLabel)}</text>`
-      : `<text class="chart-label" x="${margin.left}" y="${height - 12}" text-anchor="start">${escapeMarkup(firstLabel)}</text><text class="chart-label" x="${width - margin.right}" y="${height - 12}" text-anchor="end">${escapeMarkup(lastLabel)}</text>`;
-
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeMarkup(summary)}" aria-describedby="sparkline-range"><title>${escapeMarkup(summary)}</title><desc id="sparkline-range">${escapeMarkup(rangeDescription)}</desc>${ticks}<line class="chart-axis" x1="${margin.left}" y1="${height - margin.bottom}" x2="${width - margin.right}" y2="${height - margin.bottom}"></line><path class="sparkline-path" d="${path}"></path>${pointMarkup}${timeLabels}</svg>`;
 }
 
 export function bucketBars(

@@ -584,20 +584,6 @@ h2 {
   stroke-width: 1;
 }
 
-.sparkline-path {
-  fill: none;
-  stroke: var(--color-chart-line);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2;
-}
-
-.sparkline-point {
-  fill: var(--color-surface);
-  stroke: var(--color-chart-line);
-  stroke-width: 1.5;
-}
-
 .chart-bar {
   fill: var(--color-chart-bar);
 }

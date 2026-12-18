@@ -3,6 +3,8 @@ import {ref} from "vue";
 import {useRouter} from "vue-router";
 
 import {register} from "../api";
+import NoticeComponent from "../components/NoticeComponent.vue";
+import {useNotice} from "../composables/useNotice";
 
 const MIN_PASSWORD_LENGTH = 12;
 
@@ -11,13 +13,7 @@ const router = useRouter();
 const email = ref("");
 const password = ref("");
 const submitting = ref(false);
-const notice = ref<string | null>(null);
-const noticeAlert = ref(false);
-
-function showNotice(message: string, alert: boolean): void {
-    notice.value = message;
-    noticeAlert.value = alert;
-}
+const {notice, noticeAlert, showNotice, clearNotice} = useNotice();
 
 async function submitRegister(): Promise<void> {
     if (submitting.value) {
@@ -32,7 +28,7 @@ async function submitRegister(): Promise<void> {
         showNotice("La password deve avere almeno 12 caratteri.", true);
         return;
     }
-    notice.value = null;
+    clearNotice();
     submitting.value = true;
     const outcome = await register(mail, password.value);
     submitting.value = false;
@@ -92,9 +88,7 @@ function backToLogin(): void {
                 </button>
             </form>
 
-            <div v-if="notice !== null" aria-live="polite" aria-atomic="true">
-                <p class="empty-state" :role="noticeAlert ? 'alert' : undefined">{{ notice }}</p>
-            </div>
+            <NoticeComponent :notice="notice" :alert="noticeAlert" atomic />
 
             <p class="section-note">
                 I token restano solo in memoria: al refresh della pagina serve di nuovo l'accesso.

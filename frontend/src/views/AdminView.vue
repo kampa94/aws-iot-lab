@@ -3,16 +3,19 @@ import {computed, onMounted, ref} from "vue";
 import {useRouter} from "vue-router";
 
 import ErrorBanner from "../components/ErrorBanner.vue";
+import NoticeComponent from "../components/NoticeComponent.vue";
 import {
     addOnboardDevice,
     deleteOnboardDevice,
     getOnboardList,
     isValidDeviceId,
-    type ApiError,
     type OnboardRow,
 } from "../api";
+import {COGNITO_GROUPS, DEVICE_ID_FORMAT_MESSAGE} from "../constants";
 import {formatTimestamp} from "../formatting";
 import {useDevice} from "../composables/useDevice";
+import {idle, type LoadState} from "../composables/useLoadState";
+import {useNotice} from "../composables/useNotice";
 import {useSession} from "../composables/useSession";
 
 const {user} = useSession();
@@ -22,46 +25,34 @@ const router = useRouter();
 /** Onboard management is restricted to the admins group. */
 const isAdmin = computed(() => {
     const current = user.value;
-    return current !== null && current.groups.includes("admins");
+    return current !== null && current.groups.includes(COGNITO_GROUPS.admins);
 });
 
-type ListState =
-    | {readonly kind: "idle"}
-    | {readonly kind: "loading"}
-    | {readonly kind: "ready"; readonly rows: readonly OnboardRow[]}
-    | {readonly kind: "error"; readonly error: ApiError};
-
-const listState = ref<ListState>({kind: "idle"});
+const listState = ref<LoadState<readonly OnboardRow[]>>(idle());
 const loading = ref(false);
 const adding = ref(false);
 const deleting = ref(false);
-const notice = ref<string | null>(null);
-const noticeAlert = ref(false);
+const {notice, noticeAlert, showNotice, clearNotice} = useNotice();
 const newDeviceId = ref("");
 
 function busy(): boolean {
     return loading.value || adding.value || deleting.value;
 }
 
-function showNotice(message: string, alert: boolean): void {
-    notice.value = message;
-    noticeAlert.value = alert;
-}
-
 async function loadList(successNotice?: string): Promise<void> {
     if (busy()) {
         return;
     }
-    notice.value = null;
+    clearNotice();
     loading.value = true;
     listState.value = {kind: "loading"};
     const result = await getOnboardList();
     listState.value = result.ok
-        ? {kind: "ready", rows: result.data.items}
+        ? {kind: "ready", data: result.data.items}
         : {kind: "error", error: result.error};
     loading.value = false;
     if (successNotice !== undefined && result.ok) {
-        showNotice(successNotice, true);
+        showNotice(successNotice, false);
     }
 }
 
@@ -71,14 +62,11 @@ async function addDevice(): Promise<void> {
     }
     const deviceId = newDeviceId.value.trim();
     if (!isValidDeviceId(deviceId)) {
-        showNotice(
-            "Formato deviceId non valido: 1-128 caratteri tra lettere, cifre, ':', '_' e '-'.",
-            true,
-        );
+        showNotice(DEVICE_ID_FORMAT_MESSAGE, true);
         return;
     }
 
-    notice.value = null;
+    clearNotice();
     adding.value = true;
     const result = await addOnboardDevice(deviceId);
     adding.value = false;
@@ -98,7 +86,7 @@ async function removeDevice(deviceId: string): Promise<void> {
         return;
     }
 
-    notice.value = null;
+    clearNotice();
     deleting.value = true;
     const result = await deleteOnboardDevice(deviceId);
     deleting.value = false;
@@ -160,9 +148,7 @@ onMounted(() => {
                 <button type="submit" :aria-disabled="busy()">{{ adding ? "Aggiunta…" : "Aggiungi" }}</button>
             </form>
 
-            <div v-if="notice !== null" aria-live="polite">
-                <p class="empty-state" :role="noticeAlert ? 'alert' : undefined">{{ notice }}</p>
-            </div>
+            <NoticeComponent :notice="notice" :alert="noticeAlert" />
 
             <div aria-live="polite" aria-atomic="true">
                 <p v-if="listState.kind === 'idle'" class="empty-state">
@@ -175,7 +161,7 @@ onMounted(() => {
                     retry-label="Riprova"
                     @retry="loadList()"
                 />
-                <p v-else-if="listState.rows.length === 0" class="empty-state">
+                <p v-else-if="listState.data.length === 0" class="empty-state">
                     Lista onboard vuota: aggiungere un device.
                 </p>
                 <div v-else class="table-wrapper" tabindex="0" role="region" aria-label="Tabella onboard, scorrevole orizzontalmente">
@@ -191,7 +177,7 @@ onMounted(() => {
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="row in listState.rows" :key="row.deviceId">
+                            <tr v-for="row in listState.data" :key="row.deviceId">
                                 <td class="onboard-device">
                                     <span>{{ row.deviceId }}</span>
                                     <button

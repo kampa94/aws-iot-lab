@@ -1,6 +1,6 @@
 # nExpressed Frontend
 
-Pagina singola in Vite e TypeScript per consultare le telemetrie del device nExpressed tramite il backend HTTP locale. Non usa framework UI, non crea risorse AWS e non accede direttamente a DynamoDB.
+Single-page application in Vue 3, Vite e TypeScript per consultare le telemetrie e comandare i device nExpressed tramite il backend HTTP locale. Usa `vue-router` in modalità hash, non crea risorse AWS e non accede direttamente a DynamoDB.
 
 ## Requisiti
 
@@ -29,14 +29,24 @@ Aprire `http://localhost:5173`. Vite inoltra le richieste `/api/*` al backend su
 
 ## Cosa mostra
 
-- Stato del servizio tramite `GET /health`.
+- Stato del servizio tramite `GET /health`, con aggiornamento periodico sospeso quando la scheda è nascosta.
 - Ultimo evento noto per il device selezionato.
-- Record di una finestra temporale, con sparkline SVG della temperatura e tabella dei valori.
-- Aggregati della stessa finestra, con barre della media, whiskers min/max e tabella dei bucket.
+- Aggregati di una finestra temporale, con barre della media, whiskers min/max e tabella dei bucket.
+- Desired e reported state dello shadow, con invio dei comandi al device selezionato.
+- Riscatto di una macchina per gli utenti e gestione della onboard list per gli amministratori.
 
-La finestra iniziale copre le ultime 24 ore. Il limite dei record è fissato a 100. Per gli aggregati sono configurabili la durata del bucket in secondi e la metrica.
+La finestra iniziale degli aggregati copre le ultime 24 ore. Sono configurabili la durata del bucket in secondi e la metrica.
 
-Ogni sezione mostra separatamente dati mancanti, errori HTTP del backend ed errori di rete. Lo stato del servizio può risultare non disponibile se il backend non raggiunge DynamoDB.
+Ogni sezione mostra separatamente dati mancanti, errori HTTP del backend ed errori di rete. Lo stato del servizio può risultare non disponibile se il backend non raggiunge DynamoDB. I token di sessione restano solo in memoria; la navigazione all'area amministrativa è limitata al gruppo `admins`.
+
+## Test e typecheck
+
+```sh
+npm test
+npm run typecheck
+```
+
+`npm test` esegue gli unit test Vitest dei composable e del wrapper API. `npm run typecheck` verifica i tipi TypeScript e dei componenti Vue senza emettere file.
 
 ## Build e anteprima
 

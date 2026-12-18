@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {computed, onMounted, ref} from "vue";
+import {useRoute, useRouter} from "vue-router";
 
+import ClaimDevice from "../components/ClaimDevice.vue";
 import ErrorBanner from "../components/ErrorBanner.vue";
+import NoticeComponent from "../components/NoticeComponent.vue";
 import {
-    claimDevice,
     getAggregate,
     getDevices,
     getLatest,
-    isValidDeviceId,
     type AggregateMetric,
     type ApiError,
     type DeviceSummary,
@@ -22,63 +23,15 @@ import {
     toDateTimeLocalValue,
 } from "../formatting";
 import {useDevice} from "../composables/useDevice";
-import {useSession} from "../composables/useSession";
+import {idle, type LoadState} from "../composables/useLoadState";
+import {useNotice} from "../composables/useNotice";
 
 const {deviceId, select} = useDevice();
-const {user} = useSession();
+const route = useRoute();
+const router = useRouter();
+const {notice, noticeAlert, showNotice} = useNotice();
 
-/** Claim section is meant for the users group only. */
-const isUser = computed(() => {
-    const current = user.value;
-    return current !== null && current.groups.includes("users");
-});
-
-const claimDeviceId = ref("");
-const claiming = ref(false);
-const claimNotice = ref<string | null>(null);
-const claimNoticeAlert = ref(false);
-
-function showClaimNotice(message: string, alert: boolean): void {
-    claimNotice.value = message;
-    claimNoticeAlert.value = alert;
-}
-
-async function claim(): Promise<void> {
-    if (claiming.value) {
-        return;
-    }
-    const candidate = claimDeviceId.value.trim();
-    if (!isValidDeviceId(candidate)) {
-        showClaimNotice(
-            "Formato deviceId non valido: 1-128 caratteri tra lettere, cifre, ':', '_' e '-'.",
-            true,
-        );
-        return;
-    }
-
-    claimNotice.value = null;
-    claiming.value = true;
-    const result = await claimDevice(candidate);
-    claiming.value = false;
-    if (!result.ok) {
-        showClaimNotice(result.error.message, true);
-        return;
-    }
-    claimDeviceId.value = "";
-    showClaimNotice(
-        `Macchina riscattata: ${result.data.deviceId}.`,
-        false,
-    );
-}
-
-type DeviceListState =
-    | {readonly kind: "idle"}
-    | {readonly kind: "loading"}
-    | {readonly kind: "ready"; readonly devices: readonly DeviceSummary[]}
-    | {readonly kind: "empty"}
-    | {readonly kind: "error"; readonly error: ApiError};
-
-const deviceListState = ref<DeviceListState>({kind: "idle"});
+const deviceListState = ref<LoadState<readonly DeviceSummary[]>>(idle());
 
 async function loadDevices(): Promise<void> {
     if (deviceListState.value.kind === "loading") {
@@ -90,26 +43,25 @@ async function loadDevices(): Promise<void> {
         deviceListState.value = {kind: "error", error: result.error};
         return;
     }
-    deviceListState.value =
-        result.data.items.length === 0
-            ? {kind: "empty"}
-            : {kind: "ready", devices: result.data.items};
+    deviceListState.value = {kind: "ready", data: result.data.items};
 }
 
 const devices = computed(() =>
-    deviceListState.value.kind === "ready" ? deviceListState.value.devices : [],
+    deviceListState.value.kind === "ready" ? deviceListState.value.data : [],
 );
 
-const showDeviceSelect = computed(() => deviceListState.value.kind === "ready");
+const showDeviceSelect = computed(() =>
+    deviceListState.value.kind === "ready" && deviceListState.value.data.length > 0,
+);
 
 const deviceHint = computed(() => {
     switch (deviceListState.value.kind) {
         case "loading":
             return "Caricamento dispositivi…";
         case "ready":
-            return "Seleziona un dispositivo o inserisci il device ID a mano.";
-        case "empty":
-            return "Nessuna macchina assegnata al tuo account.";
+            return deviceListState.value.data.length === 0
+                ? "Nessuna macchina assegnata al tuo account."
+                : "Seleziona un dispositivo o inserisci il device ID a mano.";
         case "error":
             return "Lista dispositivi non disponibile: inserire il device ID a mano.";
         default:
@@ -128,16 +80,6 @@ function onDeviceSelect(event: Event): void {
     if (value.length > 0) {
         select(value);
     }
-}
-
-type LoadState<T> =
-    | {readonly kind: "idle"}
-    | {readonly kind: "loading"}
-    | {readonly kind: "ready"; readonly data: T}
-    | {readonly kind: "error"; readonly error: ApiError};
-
-function idle<T>(): LoadState<T> {
-    return {kind: "idle"};
 }
 
 const latestState = ref<LoadState<TelemetryItem>>(idle());
@@ -310,6 +252,11 @@ const aggregateRows = computed(() => {
 });
 
 onMounted(() => {
+    const routeNotice = route.query["notice"];
+    if (typeof routeNotice === "string" && routeNotice.length > 0) {
+        showNotice(routeNotice, true);
+        void router.replace({path: "/"});
+    }
     void loadDevices();
     void refresh();
 });
@@ -399,36 +346,9 @@ onMounted(() => {
             </p>
         </form>
 
-        <section v-if="isUser" class="card" aria-labelledby="claim-title">
-            <div class="section-heading">
-                <div>
-                    <h2 id="claim-title">Ottieni macchina</h2>
-                    <p class="section-note">
-                        Inserisci l'identificatore della macchina presente nella lista onboard per riservarla.
-                    </p>
-                </div>
-            </div>
-            <form class="controls onboard-controls" novalidate @submit.prevent="claim">
-                <label class="field field--device" for="claim-device-id">
-                    <span>Device ID da ottenere</span>
-                    <input
-                        id="claim-device-id"
-                        v-model.trim="claimDeviceId"
-                        autocomplete="off"
-                        spellcheck="false"
-                        placeholder="nesxpressed-device-0002"
-                        aria-describedby="claim-device-hint"
-                    />
-                    <span id="claim-device-hint" class="field-hint">1–128 caratteri: lettere, cifre, : _ -</span>
-                </label>
-                <button type="submit" :aria-disabled="claiming">
-                    {{ claiming ? "Richiesta…" : "Ottieni macchina" }}
-                </button>
-            </form>
-            <div v-if="claimNotice !== null" aria-live="polite">
-                <p class="empty-state" :role="claimNoticeAlert ? 'alert' : undefined">{{ claimNotice }}</p>
-            </div>
-        </section>
+        <NoticeComponent :notice="notice" :alert="noticeAlert" atomic />
+
+        <ClaimDevice />
 
         <section class="card" aria-labelledby="latest-title">
             <div class="section-heading"><h2 id="latest-title">Ultimo stato</h2></div>

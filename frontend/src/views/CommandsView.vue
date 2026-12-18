@@ -2,29 +2,24 @@
 import {computed, ref} from "vue";
 
 import ErrorBanner from "../components/ErrorBanner.vue";
+import NoticeComponent from "../components/NoticeComponent.vue";
 import {
     getShadow,
     setDesiredState,
-    type ApiError,
     type DesiredInput,
     type ShadowView,
 } from "../api";
 import {formatNumber, formatTimestamp} from "../formatting";
 import {useDevice} from "../composables/useDevice";
+import {idle, type LoadState} from "../composables/useLoadState";
+import {useNotice} from "../composables/useNotice";
 
 const {deviceId} = useDevice();
 
-type LoadState =
-    | {readonly kind: "idle"}
-    | {readonly kind: "loading"}
-    | {readonly kind: "ready"; readonly view: ShadowView}
-    | {readonly kind: "error"; readonly error: ApiError};
-
-const shadowState = ref<LoadState>({kind: "idle"});
+const shadowState = ref<LoadState<ShadowView>>(idle());
 const loading = ref(false);
 const applying = ref(false);
-const notice = ref<string | null>(null);
-const noticeAlert = ref(false);
+const {notice, noticeAlert, showNotice, clearNotice} = useNotice();
 
 const power = ref("");
 const waterInput = ref("");
@@ -46,11 +41,6 @@ const REPORTED_LABELS: Readonly<Record<string, string>> = {
     espressosBrewed: "Espressi",
     updatedAt: "Aggiornato",
 };
-
-function showNotice(message: string, alert: boolean): void {
-    notice.value = message;
-    noticeAlert.value = alert;
-}
 
 function rowsFor(
     labels: Readonly<Record<string, string>>,
@@ -84,17 +74,17 @@ function rowsFor(
 
 const desiredRows = computed(() =>
     shadowState.value.kind === "ready"
-        ? rowsFor(DESIRED_LABELS, shadowState.value.view.desired)
+        ? rowsFor(DESIRED_LABELS, shadowState.value.data.desired)
         : [],
 );
 const reportedRows = computed(() =>
     shadowState.value.kind === "ready"
-        ? rowsFor(REPORTED_LABELS, shadowState.value.view.reported)
+        ? rowsFor(REPORTED_LABELS, shadowState.value.data.reported)
         : [],
 );
 const shadowVersion = computed(() =>
     shadowState.value.kind === "ready"
-        ? shadowVersionText(shadowState.value.view)
+        ? shadowVersionText(shadowState.value.data)
         : "Versione shadow non disponibile.",
 );
 
@@ -114,12 +104,12 @@ async function loadShadow(): Promise<void> {
         return;
     }
 
-    notice.value = null;
+    clearNotice();
     loading.value = true;
     shadowState.value = {kind: "loading"};
     const result = await getShadow(device);
     shadowState.value = result.ok
-        ? {kind: "ready", view: result.data}
+        ? {kind: "ready", data: result.data}
         : {kind: "error", error: result.error};
     loading.value = false;
 }
@@ -182,7 +172,7 @@ async function applyDesired(): Promise<void> {
         return;
     }
 
-    notice.value = null;
+    clearNotice();
     applying.value = true;
     const result = await setDesiredState(device, resolution.desired);
     applying.value = false;
@@ -191,7 +181,7 @@ async function applyDesired(): Promise<void> {
         return;
     }
     await loadShadow();
-    showNotice("Desired inviato alla macchina.", true);
+    showNotice("Desired inviato alla macchina.", false);
     power.value = "";
     waterInput.value = "";
     coffeeInput.value = "";
@@ -251,9 +241,7 @@ async function applyDesired(): Promise<void> {
                 </button>
             </form>
 
-            <div v-if="notice !== null" aria-live="polite">
-                <p class="empty-state" :role="noticeAlert ? 'alert' : undefined">{{ notice }}</p>
-            </div>
+            <NoticeComponent :notice="notice" :alert="noticeAlert" />
 
             <div aria-live="polite" aria-atomic="true">
                 <p v-if="shadowState.kind === 'idle'" class="empty-state">
