@@ -31,6 +31,7 @@ const machineConfiguration = {
   initialWaterMl: 750,
   initialCoffeeG: 200,
   recipe: { waterMl: 30, coffeeG: 8, durationMs: 3000 },
+  maintenance: { descaleBrews: 200, boilerServiceHours: 1000 },
 };
 
 const fixedNow = new Date("2026-12-11T12:00:00.000Z");
@@ -183,6 +184,7 @@ test("parseShadowDelta picks whitelisted fields and ignores the rest", () => {
     coffeeG: 240,
     brew: true,
     reset: true,
+    descale: true,
     mode: "eco",
   });
   assert.deepEqual(delta, {
@@ -191,10 +193,11 @@ test("parseShadowDelta picks whitelisted fields and ignores the rest", () => {
     coffeeG: 240,
     brew: true,
     reset: true,
+    descale: true,
   });
 
   assert.deepEqual(
-    parseShadowDelta({ power: "up", brew: "yes", reset: "yes" }),
+    parseShadowDelta({ power: "up", brew: "yes", reset: "yes", descale: "yes" }),
     {},
   );
   assert.deepEqual(parseShadowDelta("junk"), {});
@@ -209,6 +212,9 @@ test("reportedFromSnapshot mirrors the machine snapshot", () => {
     temperatureC: 93,
     espressosBrewed: 3,
     remainingBrewTimeMs: 0,
+    boilerOnMs: 5000,
+    waterPumpedMlTotal: 90,
+    brewsSinceDescale: 3,
   };
   assert.deepEqual(reportedFromSnapshot(snapshot), {
     state: "ready",
@@ -217,6 +223,9 @@ test("reportedFromSnapshot mirrors the machine snapshot", () => {
     temperatureC: 93,
     espressosBrewed: 3,
     remainingBrewTimeMs: 0,
+    boilerOnMs: 5000,
+    waterPumpedMlTotal: 90,
+    brewsSinceDescale: 3,
   });
 });
 
@@ -235,6 +244,9 @@ test("attach publishes the initial snapshot and subscribes to deltas", async () 
       temperatureC: 20,
       espressosBrewed: 0,
       remainingBrewTimeMs: 0,
+      boilerOnMs: 0,
+      waterPumpedMlTotal: 0,
+      brewsSinceDescale: 0,
       updatedAt: fixedNow.toISOString(),
     },
   });
@@ -289,6 +301,42 @@ test("a brew delta consumes the one-shot flag and clears it", async () => {
   assert.equal(update.reported.espressosBrewed, 1);
 });
 
+test("a descale delta clears the one-shot flag and restarts the counter", async () => {
+  const harness = createHarness();
+  harness.service.brew();
+  harness.shadow.attach(CONNECTION);
+  await flush();
+
+  harness.port.deltaStream?.emit({ state: { descale: true } });
+  await flush();
+
+  assert.equal(harness.service.snapshot().brewsSinceDescale, 0);
+  assert.equal(harness.service.snapshot().espressosBrewed, 1);
+  assert.equal(
+    harness.publisher.telemetry.at(-1)?.event,
+    "descale_completed",
+  );
+  const update = lastUpdate(harness.port) as {
+    desired: Record<string, unknown>;
+    reported: Record<string, unknown>;
+  };
+  assert.deepEqual(update.desired, { descale: null });
+  assert.equal(update.reported.brewsSinceDescale, 0);
+  assert.equal(update.reported.espressosBrewed, 1);
+});
+
+test("a refused descale delta still clears desired.descale", async () => {
+  const harness = createHarness();
+  harness.shadow.attach(CONNECTION);
+  await flush();
+
+  harness.port.deltaStream?.emit({ state: { descale: true } });
+  await flush();
+
+  // Descale on a fresh machine changes nothing except the one-shot.
+  assert.deepEqual(lastUpdate(harness.port), { desired: { descale: null } });
+});
+
 test("a reset delta resets the machine and clears the one-shot flag", async () => {
   const harness = createHarness();
   harness.service.brew();
@@ -305,6 +353,9 @@ test("a reset delta resets the machine and clears the one-shot flag", async () =
     temperatureC: 20,
     espressosBrewed: 1,
     remainingBrewTimeMs: 0,
+    boilerOnMs: 10301,
+    waterPumpedMlTotal: 30,
+    brewsSinceDescale: 1,
   });
   assert.equal(harness.publisher.telemetry.at(-1)?.event, "factory_reset");
   assert.equal(harness.port.updates.length, 2);
@@ -336,6 +387,9 @@ test("a reset delta wipes stale commands carried in the same delta", async () =>
     temperatureC: 20,
     espressosBrewed: 0,
     remainingBrewTimeMs: 0,
+    boilerOnMs: 0,
+    waterPumpedMlTotal: 0,
+    brewsSinceDescale: 0,
   });
   const stale = lastUpdate(harness.port) as {
     desired: unknown;

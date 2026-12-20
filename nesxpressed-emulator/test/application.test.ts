@@ -42,6 +42,10 @@ test("status publishes a complete DTO with injected clock", () => {
     coffeeG: 50,
     temperatureC: 20,
     espressosBrewed: 0,
+    boilerOnMs: 0,
+    waterPumpedMlTotal: 0,
+    brewsSinceDescale: 0,
+    warnings: [],
   });
   assert.ok(Object.isFrozen(publisher.publications[0]));
 });
@@ -151,6 +155,121 @@ test("application timer advances the domain and publishes periodic telemetry", (
   assert.equal(periodic?.temperatureC, 50);
 });
 
+test("brews accumulate lifetime counters and descale clears its own", () => {
+  const { service, publisher } = createService();
+  service.brew();
+
+  let snapshot = service.snapshot();
+  assert.equal(snapshot.espressosBrewed, 1);
+  assert.equal(snapshot.waterPumpedMlTotal, 30);
+  assert.equal(snapshot.brewsSinceDescale, 1);
+  // 73 C to reach at 10 C/s plus the 3000 ms recipe.
+  assert.equal(snapshot.boilerOnMs, 10301);
+
+  service.descale();
+  snapshot = service.snapshot();
+  assert.equal(snapshot.brewsSinceDescale, 0);
+  assert.equal(snapshot.waterPumpedMlTotal, 30);
+  assert.equal(snapshot.boilerOnMs, 10301);
+  const descale = publisher.publications.at(-1);
+  assert.equal(descale?.event, "descale_completed");
+  assert.deepEqual(descale?.warnings, []);
+});
+
+test("crossing a threshold publishes one maintenance_warning event", () => {
+  const { service, publisher } = createService(
+    machineConfiguration({
+      maintenance: { descaleBrews: 2, boilerServiceHours: 1000 },
+    }),
+  );
+
+  service.brew();
+  assert.deepEqual(
+    publisher.publications.filter(
+      (item) => item.event === "maintenance_warning",
+    ),
+    [],
+  );
+
+  service.brew();
+  const warnings = publisher.publications.filter(
+    (item) => item.event === "maintenance_warning",
+  );
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(warnings[0]?.warnings, ["descale_due"]);
+  assert.equal(warnings[0]?.brewsSinceDescale, 2);
+
+  // Further brews keep the warning as state but never re-announce it.
+  service.refillWater({ amount: 100 });
+  service.brew();
+  assert.equal(
+    publisher.publications.filter(
+      (item) => item.event === "maintenance_warning",
+    ).length,
+    1,
+  );
+  assert.deepEqual(
+    publisher.publications.at(-1)?.warnings,
+    ["descale_due"],
+  );
+
+  // Descale clears the warning without announcing anything new.
+  service.descale();
+  const last = publisher.publications.at(-1);
+  assert.equal(last?.event, "descale_completed");
+  assert.deepEqual(last?.warnings, []);
+  assert.equal(
+    publisher.publications.filter(
+      (item) => item.event === "maintenance_warning",
+    ).length,
+    1,
+  );
+});
+
+test("a restored machine past a threshold does not announce old warnings", () => {
+  const machine = new CoffeeMachine(
+    machineConfiguration({
+      maintenance: { descaleBrews: 1, boilerServiceHours: 1000 },
+    }),
+  );
+  machine.powerOn();
+  machine.advance(7300);
+  machine.brew();
+  machine.advance(3000);
+
+  const publisher = new MockPublisher();
+  const service = new CoffeeService(machine, publisher, new FixedClock());
+  service.status();
+
+  assert.deepEqual(publisher.publications[0]?.warnings, ["descale_due"]);
+  assert.equal(
+    publisher.publications.filter(
+      (item) => item.event === "maintenance_warning",
+    ).length,
+    0,
+  );
+});
+
+test("boiler hours cross their own threshold and warn once", () => {
+  const { service, publisher } = createService(
+    machineConfiguration({
+      maintenance: {
+        descaleBrews: 200,
+        boilerServiceHours: 1 / 3600,
+      },
+    }),
+  );
+  service.powerOn();
+  service.advance(1000);
+
+  const warnings = publisher.publications.filter(
+    (item) => item.event === "maintenance_warning",
+  );
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(warnings[0]?.warnings, ["boiler_service_due"]);
+  assert.equal(warnings[0]?.boilerOnMs, 1000);
+});
+
 test("service and machine share only the machine immutable configuration", () => {
   const configuration = machineConfiguration();
   const { service, publisher, machine } = createService(configuration);
@@ -218,6 +337,10 @@ test("console adapter serializes exactly one JSON document per line", () => {
     coffeeG: 2,
     temperatureC: 20,
     espressosBrewed: 0,
+    boilerOnMs: 0,
+    waterPumpedMlTotal: 0,
+    brewsSinceDescale: 0,
+    warnings: [],
   } as const;
 
   publisher.publish(telemetry);

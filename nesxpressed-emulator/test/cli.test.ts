@@ -46,6 +46,9 @@ function createMockHandler(): {
     refillCoffee: (options) => {
       calls.push({ command: "refill-coffee", amount: options.amount });
     },
+    descale: () => {
+      calls.push({ command: "descale" });
+    },
   };
 
   return { handler, calls };
@@ -110,6 +113,14 @@ test("routes refill-coffee with a positive decimal amount", async () => {
   await run(handler, ["refill-coffee", "--amount", "12.5"]);
 
   assert.deepEqual(calls, [{ command: "refill-coffee", amount: 12.5 }]);
+});
+
+test("routes descale to its handler", async () => {
+  const { handler, calls } = createMockHandler();
+
+  await run(handler, ["descale"]);
+
+  assert.deepEqual(calls, [{ command: "descale" }]);
 });
 
 for (const value of ["0", "-1", "abc", "Infinity", "NaN"]) {

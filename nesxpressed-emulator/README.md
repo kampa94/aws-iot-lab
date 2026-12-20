@@ -68,28 +68,51 @@ npm start -- power-off
 npm start -- brew --beverage espresso
 npm start -- refill-water --amount 250
 npm start -- refill-coffee --amount 20
+npm start -- descale
 npm start -- provision --device-id nesxpressed-device-0001
 ```
 
 Le opzioni brevi restano `-b` per `--beverage`, `-q` per `--amount` e `-d` per `--device-id`.
 
-Ogni comando pubblica su stdout una riga JSON con `timestamp`, `event`, `state`, `waterMl`, `coffeeG`, `temperatureC` ed `espressosBrewed`. In modalità `aws` l'identità del device viaggia nel topic MQTT e nel clientId, non nel payload. Gli errori attesi vanno su stderr senza stack trace. Help e versione terminano con codice 0; errori di parsing e dominio terminano con codice 1.
+Ogni comando pubblica su stdout una riga JSON con `timestamp`, `event`, `state`, `waterMl`, `coffeeG`, `temperatureC`, `espressosBrewed`, i contatori di manutenzione (`boilerOnMs`, `waterPumpedMlTotal`, `brewsSinceDescale`) e gli avvisi attivi (`warnings`). In modalità `aws` l'identità del device viaggia nel topic MQTT e nel clientId, non nel payload. Gli errori attesi vanno su stderr senza stack trace. Help e versione terminano con codice 0; errori di parsing e dominio terminano con codice 1.
 
 Esempio di `status` con la configurazione fornita:
 
 ```json
-{"timestamp":"2026-12-10T12:08:22.946Z","event":"status","state":"off","waterMl":750,"coffeeG":200,"temperatureC":20,"espressosBrewed":0}
+{"timestamp":"2026-12-10T12:08:22.946Z","event":"status","state":"off","waterMl":750,"coffeeG":200,"temperatureC":20,"espressosBrewed":0,"boilerOnMs":0,"waterPumpedMlTotal":0,"brewsSinceDescale":0,"warnings":[]}
 ```
 
 Esempio di `brew --beverage espresso`:
 
 ```json
-{"timestamp":"2026-12-10T12:08:23.726Z","event":"brew_completed","state":"ready","waterMl":720,"coffeeG":192,"temperatureC":93,"espressosBrewed":1}
+{"timestamp":"2026-12-10T12:08:23.726Z","event":"brew_completed","state":"ready","waterMl":720,"coffeeG":192,"temperatureC":93,"espressosBrewed":1,"boilerOnMs":10301,"waterPumpedMlTotal":30,"brewsSinceDescale":1,"warnings":[]}
 ```
 
 Il timestamp cambia a ogni esecuzione. Le quantità mostrate derivano dallo stato realmente raggiunto, non da un messaggio predefinito.
 
-Gli eventi pubblicati sono `status`, `power_on`, `power_off`, `brew_completed`, `water_refilled`, `coffee_refilled`, `factory_reset` e `periodic`.
+Gli eventi pubblicati sono `status`, `power_on`, `power_off`, `brew_completed`, `water_refilled`, `coffee_refilled`, `factory_reset`, `periodic`, `maintenance_warning` e `descale_completed`.
+
+### Contatori di manutenzione
+
+La macchina accumula dati di vita, coerenti con la vendita dell'usato dello
+sprint 4: sono dati della macchina, non dell'utente, quindi sopravvivono al
+factory reset e al cambio di intestatario.
+
+- `boilerOnMs`: tempo cumulativo di caldaia accesa (heating, ready, brewing);
+  non si azzera mai, nemmeno con la decalcificazione.
+- `waterPumpedMlTotal`: acqua erogata cumulativa, sommata al completamento di
+  ogni espresso.
+- `brewsSinceDescale`: espressi dall'ultima decalcificazione; si azzera con il
+  comando `descale`.
+
+Le soglie vivono in `machine.maintenance` del `config.json` (sezione
+opzionale, default `{"descaleBrews": 200, "boilerServiceHours": 1000}`). Al
+superamento di una soglia la telemetria porta il warning corrispondente in
+`warnings` (`descale_due`, `boiler_service_due`) e viene pubblicato un evento
+one-shot `maintenance_warning` per ogni nuova soglia attraversata; il warning
+resta poi come stato in ogni payload finché la manutenzione non lo spegne. Il
+comando `descale` azzera `brewsSinceDescale`, spegne `descale_due` e pubblica
+`descale_completed`.
 
 ### Help e versione senza composizione runtime
 
@@ -170,6 +193,8 @@ Valori forniti:
 | `espressoRecipe.waterMl` | `30` | Acqua consumata all'avvio dell'erogazione |
 | `espressoRecipe.coffeeG` | `8` | Caffè consumato all'avvio dell'erogazione |
 | `espressoRecipe.durationMs` | `3000` | Durata simulata dell'erogazione |
+| `machine.maintenance.descaleBrews` | `200` | Soglia espressi per il warning `descale_due`; sezione opzionale |
+| `machine.maintenance.boilerServiceHours` | `1000` | Soglia ore caldaia per `boiler_service_due`; sezione opzionale |
 | `simulation.tickMs` | `1000` | Passo del timer interattivo |
 | `persistence.statePath` | assente | Percorso dello snapshot JSON; se assente la persistenza è disabilitata |
 | `telemetry.mode` | `console` | Destinazione della telemetria: `console` (default) o `aws` |
@@ -200,7 +225,7 @@ Per abilitare lo snapshot JSON aggiungere al file di configurazione:
 }
 ```
 
-All'avvio, un file valido sostituisce i valori iniziali di `config.json` con `state`, `waterMl`, `coffeeG`, `temperatureC`, `espressosBrewed` e `remainingBrewTimeMs`. In questo modo sopravvivono al restart sia il contatore di vita sia un'erogazione interattiva ancora in corso. Un file mancante è il primo avvio normale e la macchina parte dai valori configurati senza alcun avviso; un JSON non valido o uno snapshot incompatibile producono un avviso con prefisso `nesxpressed: persistence:` e la macchina riparte dai valori configurati, senza interrompere l'avvio.
+All'avvio, un file valido sostituisce i valori iniziali di `config.json` con `state`, `waterMl`, `coffeeG`, `temperatureC`, `espressosBrewed`, `remainingBrewTimeMs` e i contatori di manutenzione `boilerOnMs`, `waterPumpedMlTotal`, `brewsSinceDescale`. In questo modo sopravvivono al restart sia il contatore di vita sia un'erogazione interattiva ancora in corso. Uno snapshot scritto da una build precedente (senza contatori di manutenzione) viene ripristinato con i contatori a zero; valori presenti ma corrotti sono rifiutati. Un file mancante è il primo avvio normale e la macchina parte dai valori configurati senza alcun avviso; un JSON non valido o uno snapshot incompatibile producono un avviso con prefisso `nesxpressed: persistence:` e la macchina riparte dai valori configurati, senza interrompere l'avvio.
 
 Ogni mutazione applicativa salva sincronamente lo snapshot: comandi CLI, tick che modificano davvero lo stato e factory reset. Il JSON corrente viene confrontato con l'ultimo salvataggio, quindi i tick senza cambiamenti non riscrivono il file. Non esiste un salvataggio on-exit: il teardown CRT con connessione MQTT viva ha un rumore nativo noto e la persistenza deve già essere avvenuta sul percorso di ogni mutazione.
 
@@ -285,7 +310,7 @@ Con un singolo comando one-shot la connessione può non essere ancora pronta: la
 
 ## Device Shadow e factory reset
 
-In modalità `aws` l'emulatore si collega al classic Device Shadow e applica i delta desired `power`, `waterMl`, `coffeeG` e i comandi one-shot `brew` e `reset`. Dopo ogni delta pubblica lo snapshot `reported`; `brew` viene anche cancellato da `desired` con valore `null`, così non viene ripetuto alla riconnessione. Un desired ancora presente mentre il device è offline viene applicato durante il resync iniziale.
+In modalità `aws` l'emulatore si collega al classic Device Shadow e applica i delta desired `power`, `waterMl`, `coffeeG` e i comandi one-shot `brew`, `reset` e `descale`. Dopo ogni delta pubblica lo snapshot `reported`; i one-shot vengono anche cancellati da `desired` con valore `null`, così non vengono ripetuti alla riconnessione. Un desired ancora presente mentre il device è offline viene applicato durante il resync iniziale. Il `descale` via shadow è la controparte cloud del comando CLI: azzera `brewsSinceDescale` e spegne l'avviso `descale_due`.
 
 Il factory reset si richiede esclusivamente via shadow, senza un comando CLI dedicato:
 
@@ -307,7 +332,10 @@ Il reset spegne la macchina, abortisce un'eventuale erogazione in corso, azzera 
 - Il boiler cresce solo tramite tick e viene limitato al target. A target raggiunto lo stato diventa `ready`.
 - L'erogazione parte solo da `ready`. Una seconda richiesta durante `brewing` viene rifiutata.
 - Acqua e caffè sono controllati prima di qualsiasi mutazione e consumati una sola volta all'avvio.
-- Il contatore cresce soltanto quando il tempo residuo arriva a zero; lo stato finale è `ready`.
+- Il contatore cresce soltanto quando il tempo residuo arriva a zero; lo stato finale è `ready`. Al completamento crescono anche `waterPumpedMlTotal` e `brewsSinceDescale`.
+- Il tempo di caldaia accesa (`boilerOnMs`) si accumula in ogni stato acceso (heating, ready, brewing) e non si azzera mai.
+- La decalcificazione azzera solo `brewsSinceDescale`; il factory reset conserva tutti i contatori di vita.
+- Le soglie di manutenzione vivono nella configurazione; il dominio espone i warning derivati, il servizio li pubblica come stato in ogni payload e come evento one-shot al primo attraversamento.
 - Spegnimento e ricariche durante l'erogazione vengono rifiutati; il factory reset la abortisce invece e conserva il contatore di vita.
 - Lo spegnimento è idempotente da `off` e riporta il boiler alla temperatura ambiente.
 - Le ricariche devono essere finite, positive e contenute nella capienza. Un errore lascia lo stato invariato.

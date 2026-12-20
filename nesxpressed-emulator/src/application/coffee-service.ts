@@ -1,6 +1,7 @@
 import type { Clock } from "../clock";
 import { DomainError } from "../domain/errors";
 import type { MachineSnapshot } from "../domain/coffee-machine";
+import type { MaintenanceWarning } from "../domain/coffee-machine";
 import { CoffeeMachine } from "../domain/coffee-machine";
 import type {
   Telemetry,
@@ -26,6 +27,7 @@ export interface CliHandler {
   brew(options: BrewOptions): void | Promise<void>;
   refillWater(options: RefillOptions): void | Promise<void>;
   refillCoffee(options: RefillOptions): void | Promise<void>;
+  descale(): void | Promise<void>;
 }
 
 /**
@@ -44,6 +46,8 @@ export class CoffeeService implements CliHandler {
   private readonly publisher: TelemetryPublisher;
   private readonly clock: Clock;
   private readonly stateListeners: MachineStateListener[] = [];
+  /** Warnings already announced: only new ones trigger a telemetry event. */
+  private lastWarnings: readonly MaintenanceWarning[];
 
   public constructor(
     machine: CoffeeMachine,
@@ -53,6 +57,9 @@ export class CoffeeService implements CliHandler {
     this.machine = machine;
     this.publisher = publisher;
     this.clock = clock;
+    // A restored machine may already be past a threshold: its warnings are
+    // current state, not news, so they do not fire an event at startup.
+    this.lastWarnings = machine.maintenanceWarnings();
   }
 
   /** Registers an observer invoked after a handler that may change the machine. */
@@ -80,6 +87,14 @@ export class CoffeeService implements CliHandler {
   public factoryReset(): void {
     this.machine.factoryReset();
     this.publish("factory_reset");
+    this.notifyStateChanged();
+  }
+
+  /** Marks maintenance as performed and announces the clean state. */
+  public descale(): void {
+    this.machine.descale();
+    this.lastWarnings = this.machine.maintenanceWarnings();
+    this.publish("descale_completed");
     this.notifyStateChanged();
   }
 
@@ -150,6 +165,13 @@ export class CoffeeService implements CliHandler {
   }
 
   private notifyStateChanged(): void {
+    // A threshold newly crossed is news: it fires a dedicated telemetry event
+    // once, while the warnings array keeps carrying the ongoing state.
+    const current = this.machine.maintenanceWarnings();
+    if (current.length > this.lastWarnings.length) {
+      this.publish("maintenance_warning");
+    }
+    this.lastWarnings = current;
     for (const listener of this.stateListeners) {
       listener();
     }
@@ -173,6 +195,10 @@ export class CoffeeService implements CliHandler {
       coffeeG: snapshot.coffeeG,
       temperatureC: snapshot.temperatureC,
       espressosBrewed: snapshot.espressosBrewed,
+      boilerOnMs: snapshot.boilerOnMs,
+      waterPumpedMlTotal: snapshot.waterPumpedMlTotal,
+      brewsSinceDescale: snapshot.brewsSinceDescale,
+      warnings: this.machine.maintenanceWarnings(),
     });
   }
 }

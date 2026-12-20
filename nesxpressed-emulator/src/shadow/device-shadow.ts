@@ -15,11 +15,13 @@ export interface DesiredDelta {
   readonly coffeeG?: number;
   readonly brew?: true;
   readonly reset?: true;
+  readonly descale?: true;
 }
 
 interface DesiredOneShotClear {
   brew?: null;
   reset?: null;
+  descale?: null;
 }
 
 /** What the device must clear from desired after applying a delta. */
@@ -105,12 +107,14 @@ export function parseShadowDelta(state: unknown): DesiredDelta {
   const coffeeG = safeLevel(source.coffeeG);
   const brew = source.brew === true ? true : undefined;
   const reset = source.reset === true ? true : undefined;
+  const descale = source.descale === true ? true : undefined;
   if (
     power === undefined
     && waterMl === undefined
     && coffeeG === undefined
     && brew === undefined
     && reset === undefined
+    && descale === undefined
   ) {
     return {};
   }
@@ -120,6 +124,7 @@ export function parseShadowDelta(state: unknown): DesiredDelta {
     ...(coffeeG === undefined ? {} : { coffeeG }),
     ...(brew === undefined ? {} : { brew }),
     ...(reset === undefined ? {} : { reset }),
+    ...(descale === undefined ? {} : { descale }),
   };
 }
 
@@ -134,6 +139,9 @@ export function reportedFromSnapshot(
     temperatureC: snapshot.temperatureC,
     espressosBrewed: snapshot.espressosBrewed,
     remainingBrewTimeMs: snapshot.remainingBrewTimeMs,
+    boilerOnMs: snapshot.boilerOnMs,
+    waterPumpedMlTotal: snapshot.waterPumpedMlTotal,
+    brewsSinceDescale: snapshot.brewsSinceDescale,
   };
 }
 
@@ -309,6 +317,12 @@ export class AwsIotDeviceShadow {
       // desired.brew true would replay the command on the next reconnect.
       this.call("brew", () => this.options.service.brew());
       oneShot.brew = null;
+    }
+
+    if (delta.descale === true) {
+      // Same one-shot contract as brew: acknowledged even on refusal.
+      this.call("descale", () => this.options.service.descale());
+      oneShot.descale = null;
     }
     return {oneShot, entire: false};
   }

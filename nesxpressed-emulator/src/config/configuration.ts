@@ -14,6 +14,12 @@ import {
 
 export { MAX_TIMER_INTERVAL_MS };
 
+/** Default maintenance thresholds, used when the config omits the section. */
+export const DEFAULT_MAINTENANCE_SETTINGS = {
+  descaleBrews: 200,
+  boilerServiceHours: 1000,
+} as const;
+
 export interface FactoryCertificatePaths {
   readonly certificate: string;
   readonly privateKey: string;
@@ -125,6 +131,22 @@ function positiveNumber(
   path: string,
 ): number {
   const value = object[key];
+  if (!isFinitePositive(value)) {
+    throw invalidField(path, value, "a finite, positive number");
+  }
+  return value;
+}
+
+/** Positive number for an optional key: absent or null means undefined. */
+function optionalPositive(
+  object: JsonObject | undefined,
+  key: string,
+  path: string,
+): number | undefined {
+  const value = object?.[key];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
   if (!isFinitePositive(value)) {
     throw invalidField(path, value, "a finite, positive number");
   }
@@ -265,6 +287,30 @@ function machineConstraintError(
   return new ConfigurationError(messages[violation]);
 }
 
+/** Parses the optional maintenance thresholds with their defaults. */
+function parseMaintenance(
+  machineJson: JsonObject,
+): MachineConfiguration["maintenance"] {
+  const maintenanceJson = optionalObject(
+    machineJson.maintenance,
+    "machine.maintenance",
+  );
+  return {
+    descaleBrews:
+      optionalPositive(
+        maintenanceJson,
+        "descaleBrews",
+        "machine.maintenance.descaleBrews",
+      ) ?? DEFAULT_MAINTENANCE_SETTINGS.descaleBrews,
+    boilerServiceHours:
+      optionalPositive(
+        maintenanceJson,
+        "boilerServiceHours",
+        "machine.maintenance.boilerServiceHours",
+      ) ?? DEFAULT_MAINTENANCE_SETTINGS.boilerServiceHours,
+  };
+}
+
 /** Parses the machine and recipe sections and checks their cross-field limits. */
 function parseMachine(
   machineJson: JsonObject,
@@ -323,6 +369,7 @@ function parseMachine(
         "espressoRecipe.durationMs",
       ),
     },
+    maintenance: parseMaintenance(machineJson),
   };
 
   const violation = findMachineConstraintViolation(machine);

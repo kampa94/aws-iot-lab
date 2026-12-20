@@ -10,6 +10,18 @@ export interface EspressoRecipe {
   readonly durationMs: number;
 }
 
+/**
+ * Maintenance thresholds of the machine model. Crossing one turns the
+ * corresponding warning on until maintenance clears it.
+ */
+export interface MachineMaintenanceThresholds {
+  readonly descaleBrews: number;
+  readonly boilerServiceHours: number;
+}
+
+/** Warning reasons derived from the lifecycle counters. */
+export type MaintenanceWarning = "descale_due" | "boiler_service_due";
+
 /** Immutable parameters used by the machine. */
 export interface MachineConfiguration {
   readonly ambientTemperatureC: number;
@@ -20,6 +32,7 @@ export interface MachineConfiguration {
   readonly initialWaterMl: number;
   readonly initialCoffeeG: number;
   readonly recipe: EspressoRecipe;
+  readonly maintenance: MachineMaintenanceThresholds;
 }
 
 /** Immutable view of the aggregate, without references to its internal state. */
@@ -30,6 +43,12 @@ export interface MachineSnapshot {
   readonly temperatureC: number;
   readonly espressosBrewed: number;
   readonly remainingBrewTimeMs: number;
+  /** Cumulative boiler-on time in ms; lifetime counter, survives resets. */
+  readonly boilerOnMs: number;
+  /** Cumulative water pumped through brews in ml; lifetime counter. */
+  readonly waterPumpedMlTotal: number;
+  /** Brews completed since the last descale; cleared by `descale`. */
+  readonly brewsSinceDescale: number;
 }
 
 function requirePositive(value: number, field: string): void {
@@ -115,6 +134,14 @@ function validateConfiguration(configuration: MachineConfiguration): void {
   requirePositive(configuration.recipe.waterMl, "recipe.waterMl");
   requirePositive(configuration.recipe.coffeeG, "recipe.coffeeG");
   requirePositive(configuration.recipe.durationMs, "recipe.durationMs");
+  requirePositive(
+    configuration.maintenance.descaleBrews,
+    "maintenance.descaleBrews",
+  );
+  requirePositive(
+    configuration.maintenance.boilerServiceHours,
+    "maintenance.boilerServiceHours",
+  );
 
   const violation = findMachineConstraintViolation(configuration);
   if (violation !== undefined) {
@@ -139,12 +166,16 @@ export class CoffeeMachine {
   private temperatureC: number;
   private espressosBrewed = 0;
   private remainingBrewTimeMs = 0;
+  private boilerOnMs = 0;
+  private waterPumpedMlTotal = 0;
+  private brewsSinceDescale = 0;
 
   public constructor(configuration: MachineConfiguration) {
     validateConfiguration(configuration);
     this.machineConfiguration = Object.freeze({
       ...configuration,
       recipe: Object.freeze({ ...configuration.recipe }),
+      maintenance: Object.freeze({ ...configuration.maintenance }),
     });
     this.waterMl = configuration.initialWaterMl;
     this.coffeeG = configuration.initialCoffeeG;
@@ -181,6 +212,35 @@ export class CoffeeMachine {
     this.coffeeG = 0;
     this.temperatureC = this.machineConfiguration.ambientTemperatureC;
     this.remainingBrewTimeMs = 0;
+    // Lifetime counters (espressosBrewed, boilerOnMs, waterPumpedMlTotal,
+    // brewsSinceDescale) are machine data: they survive a change of owner.
+  }
+
+  /**
+   * Marks maintenance as performed: the descale cycle restarts. Boiler
+   * service time is never reset: it is a property of the physical boiler.
+   */
+  public descale(): void {
+    this.brewsSinceDescale = 0;
+  }
+
+  /** Warning reasons currently active, derived from lifecycle counters. */
+  public maintenanceWarnings(): readonly MaintenanceWarning[] {
+    const warnings: MaintenanceWarning[] = [];
+    if (
+      this.brewsSinceDescale
+      >= this.machineConfiguration.maintenance.descaleBrews
+    ) {
+      warnings.push("descale_due");
+    }
+    if (
+      this.boilerOnMs
+      >= this.machineConfiguration.maintenance.boilerServiceHours
+        * 3_600_000
+    ) {
+      warnings.push("boiler_service_due");
+    }
+    return warnings;
   }
 
   /**
@@ -255,7 +315,13 @@ export class CoffeeMachine {
         `Invalid tick: "${milliseconds}". Use finite, non-negative milliseconds.`,
       );
     }
-    if (milliseconds === 0 || this.state === "off" || this.state === "ready") {
+    if (milliseconds === 0 || this.state === "off") {
+      return;
+    }
+
+    // The boiler is on while heating, ready, or brewing.
+    this.boilerOnMs += milliseconds;
+    if (this.state === "ready") {
       return;
     }
 
@@ -279,6 +345,8 @@ export class CoffeeMachine {
     if (this.remainingBrewTimeMs === 0) {
       this.state = "ready";
       this.espressosBrewed += 1;
+      this.waterPumpedMlTotal += this.machineConfiguration.recipe.waterMl;
+      this.brewsSinceDescale += 1;
     }
   }
 
@@ -291,6 +359,35 @@ export class CoffeeMachine {
     this.temperatureC = snapshot.temperatureC;
     this.espressosBrewed = snapshot.espressosBrewed;
     this.remainingBrewTimeMs = snapshot.remainingBrewTimeMs;
+    // Snapshots written before maintenance counters exist default to zero:
+    // a snapshot from an older build stays restorable, corrupt values do not.
+    const candidate = snapshot as unknown as Record<string, unknown>;
+    this.boilerOnMs = this.restoreCounter(
+      candidate.boilerOnMs,
+      isFiniteNonNegative,
+    );
+    this.waterPumpedMlTotal = this.restoreCounter(
+      candidate.waterPumpedMlTotal,
+      isFiniteNonNegative,
+    );
+    this.brewsSinceDescale = this.restoreCounter(
+      candidate.brewsSinceDescale,
+      isNonNegativeSafeInteger,
+    );
+  }
+
+  /** Missing counters come from an older build; present ones must be valid. */
+  private restoreCounter(
+    value: unknown,
+    isValid: (value: unknown) => value is number,
+  ): number {
+    if (value === undefined) {
+      return 0;
+    }
+    if (!isValid(value)) {
+      this.invalidSnapshot();
+    }
+    return value;
   }
 
   /** Returns a new frozen view: external mutations are not allowed. */
@@ -302,6 +399,9 @@ export class CoffeeMachine {
       temperatureC: this.temperatureC,
       espressosBrewed: this.espressosBrewed,
       remainingBrewTimeMs: this.remainingBrewTimeMs,
+      boilerOnMs: this.boilerOnMs,
+      waterPumpedMlTotal: this.waterPumpedMlTotal,
+      brewsSinceDescale: this.brewsSinceDescale,
     });
   }
 

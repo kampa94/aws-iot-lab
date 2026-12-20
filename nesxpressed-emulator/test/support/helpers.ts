@@ -19,11 +19,16 @@ export function machineConfiguration(
       coffeeG: 8,
       durationMs: 3000,
     },
+    maintenance: {
+      descaleBrews: 200,
+      boilerServiceHours: 1000,
+    },
   };
   return {
     ...base,
     ...overrides,
     recipe: overrides.recipe ?? { ...base.recipe },
+    maintenance: overrides.maintenance ?? { ...base.maintenance },
   };
 }
 

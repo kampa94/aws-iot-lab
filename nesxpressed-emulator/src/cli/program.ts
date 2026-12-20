@@ -189,6 +189,13 @@ function buildProgram(
     });
 
   program
+    .command("descale")
+    .description("mark descale maintenance as performed")
+    .action(async () => {
+      await requireHandler(handler).descale();
+    });
+
+  program
     .command("provision")
     .description(
       "register the thing via fleet provisioning with the claim certificate",

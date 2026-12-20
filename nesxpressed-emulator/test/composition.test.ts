@@ -221,6 +221,10 @@ test("one-shot status produces the real JSON for a single execution", async () =
       coffeeG: 200,
       temperatureC: 20,
       espressosBrewed: 0,
+      boilerOnMs: 0,
+      waterPumpedMlTotal: 0,
+      brewsSinceDescale: 0,
+      warnings: [],
     });
   });
 });
@@ -461,6 +465,9 @@ test("persistent one-shot state survives restart with its lifetime counter", asy
       temperatureC: 93,
       espressosBrewed: 1,
       remainingBrewTimeMs: 0,
+      boilerOnMs: 10301,
+      waterPumpedMlTotal: 30,
+      brewsSinceDescale: 1,
     });
 
     const second = await runOneShot(["status"], { configurationPath: path });
@@ -539,6 +546,9 @@ test("persistence saves real ticks and factory resets but skips unchanged ticks"
         temperatureC: 30,
         espressosBrewed: 0,
         remainingBrewTimeMs: 0,
+        boilerOnMs: 1000,
+        waterPumpedMlTotal: 0,
+        brewsSinceDescale: 0,
       });
 
       application.service.brew();
@@ -550,6 +560,9 @@ test("persistence saves real ticks and factory resets but skips unchanged ticks"
         temperatureC: 20,
         espressosBrewed: 1,
         remainingBrewTimeMs: 0,
+        boilerOnMs: 10301,
+        waterPumpedMlTotal: 30,
+        brewsSinceDescale: 1,
       });
     } finally {
       await application.close();

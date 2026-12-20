@@ -36,6 +36,9 @@ function createHarness() {
     brew: ({ beverage }) => {
       calls.push(`brew:${beverage}`);
     },
+    descale: () => {
+      calls.push("descale");
+    },
     refillWater: ({ amount }) => {
       calls.push(`water:${amount}`);
     },

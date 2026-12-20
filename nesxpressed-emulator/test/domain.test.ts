@@ -35,6 +35,9 @@ test("initial snapshot is complete, immutable, and hides internal references", (
     temperatureC: 20,
     espressosBrewed: 0,
     remainingBrewTimeMs: 0,
+    boilerOnMs: 0,
+    waterPumpedMlTotal: 0,
+    brewsSinceDescale: 0,
   });
   assert.ok(Object.isFrozen(snapshot));
   assert.throws(() => {
@@ -97,6 +100,9 @@ test("brew consumes once and completes only after the full duration", () => {
     temperatureC: 93,
     espressosBrewed: 0,
     remainingBrewTimeMs: 3000,
+    boilerOnMs: 7300,
+    waterPumpedMlTotal: 0,
+    brewsSinceDescale: 0,
   });
 
   machine.advance(1000);
@@ -111,9 +117,14 @@ test("brew consumes once and completes only after the full duration", () => {
   assert.equal(machine.snapshot().espressosBrewed, 1);
   assert.equal(machine.snapshot().waterMl, 70);
   assert.equal(machine.snapshot().coffeeG, 42);
+  assert.equal(machine.snapshot().boilerOnMs, 10300);
+  assert.equal(machine.snapshot().waterPumpedMlTotal, 30);
+  assert.equal(machine.snapshot().brewsSinceDescale, 1);
   machine.advance(5000);
   assert.equal(machine.snapshot().espressosBrewed, 1);
   assert.equal(machine.snapshot().waterMl, 70);
+  // The boiler stays on while ready: idle time is service time too.
+  assert.equal(machine.snapshot().boilerOnMs, 15300);
 });
 
 test("a second brew is rejected without a second consumption", () => {
@@ -177,10 +188,14 @@ test("factory reset wipes consumables, aborts brewing, and preserves lifetime da
     temperatureC: 20,
     espressosBrewed: 1,
     remainingBrewTimeMs: 0,
+    boilerOnMs: 10300,
+    waterPumpedMlTotal: 30,
+    brewsSinceDescale: 1,
   });
   machine.advance(10_000);
   assert.equal(machine.snapshot().espressosBrewed, 1);
   assert.equal(machine.snapshot().state, "off");
+  assert.equal(machine.snapshot().boilerOnMs, 10300);
 });
 
 test("power-off during heating is idempotent and requires a new cycle", () => {
@@ -293,5 +308,123 @@ test("constructor rejects inconsistent configurations", () => {
   assert.throws(
     () => new CoffeeMachine(machineConfiguration({ targetTemperatureC: 20 })),
     errorWithCode("INVALID_CONFIGURATION"),
+  );
+});
+
+test("constructor rejects invalid maintenance thresholds", () => {
+  assert.throws(
+    () =>
+      new CoffeeMachine(
+        machineConfiguration({
+          maintenance: { descaleBrews: 0, boilerServiceHours: 1000 },
+        }),
+      ),
+    errorWithCode("INVALID_CONFIGURATION"),
+  );
+  assert.throws(
+    () =>
+      new CoffeeMachine(
+        machineConfiguration({
+          maintenance: { descaleBrews: 200, boilerServiceHours: -1 },
+        }),
+      ),
+    errorWithCode("INVALID_CONFIGURATION"),
+  );
+});
+
+test("descale restarts its counter without touching lifetime data", () => {
+  const machine = readyMachine(
+    machineConfiguration({
+      maintenance: { descaleBrews: 2, boilerServiceHours: 1000 },
+    }),
+  );
+  machine.brew();
+  machine.advance(3000);
+  machine.descale();
+  assert.equal(machine.snapshot().brewsSinceDescale, 0);
+  assert.equal(machine.snapshot().espressosBrewed, 1);
+  assert.equal(machine.snapshot().waterPumpedMlTotal, 30);
+  assert.equal(machine.snapshot().boilerOnMs, 10300);
+});
+
+test("maintenance warnings turn on at their thresholds", () => {
+  const configuration = machineConfiguration({
+    maintenance: { descaleBrews: 1, boilerServiceHours: 1 / 3600 },
+  });
+  const machine = readyMachine(configuration);
+  assert.deepEqual(machine.maintenanceWarnings(), ["boiler_service_due"]);
+
+  machine.brew();
+  machine.advance(3000);
+  assert.deepEqual(machine.maintenanceWarnings(), [
+    "descale_due",
+    "boiler_service_due",
+  ]);
+
+  machine.descale();
+  assert.deepEqual(machine.maintenanceWarnings(), ["boiler_service_due"]);
+});
+
+test("restore accepts snapshots written before maintenance counters", () => {
+  const machine = new CoffeeMachine(machineConfiguration());
+  // A snapshot persisted by an older build: no maintenance fields at all.
+  machine.restore({
+    state: "ready",
+    waterMl: 750,
+    coffeeG: 200,
+    temperatureC: 93,
+    espressosBrewed: 3,
+    remainingBrewTimeMs: 0,
+  });
+  assert.equal(machine.snapshot().boilerOnMs, 0);
+  assert.equal(machine.snapshot().waterPumpedMlTotal, 0);
+  assert.equal(machine.snapshot().brewsSinceDescale, 0);
+});
+
+test("restore persists maintenance counters from newer snapshots", () => {
+  const machine = new CoffeeMachine(machineConfiguration());
+  machine.restore({
+    state: "ready",
+    waterMl: 750,
+    coffeeG: 200,
+    temperatureC: 93,
+    espressosBrewed: 3,
+    remainingBrewTimeMs: 0,
+    boilerOnMs: 5000,
+    waterPumpedMlTotal: 90,
+    brewsSinceDescale: 3,
+  });
+  assert.equal(machine.snapshot().boilerOnMs, 5000);
+  assert.equal(machine.snapshot().waterPumpedMlTotal, 90);
+  assert.equal(machine.snapshot().brewsSinceDescale, 3);
+});
+
+test("restore rejects corrupt maintenance counters", () => {
+  const machine = new CoffeeMachine(machineConfiguration());
+  assert.throws(
+    () =>
+      machine.restore({
+        state: "ready",
+        waterMl: 750,
+        coffeeG: 200,
+        temperatureC: 93,
+        espressosBrewed: 3,
+        remainingBrewTimeMs: 0,
+        boilerOnMs: -1,
+      }),
+    errorWithCode("INVALID_SNAPSHOT"),
+  );
+  assert.throws(
+    () =>
+      machine.restore({
+        state: "ready",
+        waterMl: 750,
+        coffeeG: 200,
+        temperatureC: 93,
+        espressosBrewed: 3,
+        remainingBrewTimeMs: 0,
+        brewsSinceDescale: 1.5,
+      }),
+    errorWithCode("INVALID_SNAPSHOT"),
   );
 });

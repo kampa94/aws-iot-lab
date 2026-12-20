@@ -87,6 +87,10 @@ function telemetry(): Readonly<Telemetry> {
     coffeeG: 150,
     temperatureC: 93,
     espressosBrewed: 2,
+    boilerOnMs: 3600_000,
+    waterPumpedMlTotal: 60,
+    brewsSinceDescale: 2,
+    warnings: [],
   });
 }
 
