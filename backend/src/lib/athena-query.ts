@@ -49,11 +49,18 @@ export function buildArchiveQuery(parameters: ArchiveQueryParameters): string {
     const fromTimestamp = escapeSqlString(parameters.window.from);
     const toTimestamp = escapeSqlString(parameters.window.to);
 
-    return [
-        "SELECT FROM_UNIXTIME(FLOOR(TO_UNIXTIME(FROM_ISO8601_TIMESTAMP(\"timestamp\")) / "
+    // One SELECT projection per line, joined with commas: Athena rejects a
+    // comma-less projection list, and line breaks alone do not separate
+    // projections in Presto/Trino SQL.
+    const projections = [
+        "FROM_UNIXTIME(FLOOR(TO_UNIXTIME(FROM_ISO8601_TIMESTAMP(\"timestamp\")) / "
             + `${parameters.bucketSeconds}) * ${parameters.bucketSeconds}) AS bucket_start`,
         "COUNT(*) AS count",
         ...FIELD_ALIASES.flatMap(fieldSelection),
+    ].join(",\n");
+
+    return [
+        `SELECT ${projections}`,
         `FROM "${database}"."${table}"`,
         `WHERE ingest_date BETWEEN '${fromPartition}' AND '${toPartition}'`,
         `AND deviceid = '${deviceId}'`,
