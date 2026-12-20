@@ -5,15 +5,19 @@ locals {
   onboard_db_username              = "nexpressed_app"
 
   service_assume_role_policies = {
-    for principal in ["iot.amazonaws.com", "lambda.amazonaws.com"] : principal => jsonencode({
-      Version = "2012-10-17"
-      Statement = [
-        {
-          Effect    = "Allow"
-          Principal = { Service = principal }
-          Action    = "sts:AssumeRole"
-        },
-      ]
+    for principal in [
+      "iot.amazonaws.com",
+      "lambda.amazonaws.com",
+      "firehose.amazonaws.com",
+      ] : principal => jsonencode({
+        Version = "2012-10-17"
+        Statement = [
+          {
+            Effect    = "Allow"
+            Principal = { Service = principal }
+            Action    = "sts:AssumeRole"
+          },
+        ]
     })
   }
 }

@@ -16,6 +16,24 @@ variable "telemetry_ttl_days" {
   default     = 30
 }
 
+variable "telemetry_archive_retention_days" {
+  description = "Days before S3 expires an archived telemetry object"
+  type        = number
+  default     = 365
+}
+
+variable "telemetry_archive_partition_start" {
+  description = "First date of the Athena partition projection range (YYYY-MM-DD)"
+  type        = string
+  default     = "2026-12-01"
+}
+
+variable "temperature_alarm_threshold_c" {
+  description = "Boiler temperature above which the overheating alarm fires"
+  type        = number
+  default     = 105
+}
+
 variable "cognito_admin_email" {
   description = "Email of the seeded admin user in the Cognito user pool"
   type        = string

@@ -62,3 +62,16 @@ output "claim_certificate_id" {
   description = "ID of the claim certificate used for fleet provisioning"
   value       = aws_iot_certificate.claim.id
 }
+
+output "telemetry_archive_bucket" {
+  description = "S3 bucket with the long-term telemetry archive (rule S3 action)"
+  value       = aws_s3_bucket.telemetry_archive.bucket
+}
+
+output "telemetry_archive_glue_table" {
+  description = "Glue database and table pair exposing the archive to Athena"
+  value = {
+    database = aws_glue_catalog_database.telemetry_archive.name
+    table    = aws_glue_catalog_table.telemetry_archive.name
+  }
+}

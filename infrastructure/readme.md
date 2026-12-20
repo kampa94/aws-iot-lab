@@ -2,8 +2,8 @@
 
 Infrastructure as code della piattaforma nExpressed: Terraform con provider
 AWS `~> 5.0`, regione `eu-west-1`. Contiene claim certificate, template di
-Fleet Provisioning con pre-provisioning hook, topic rule verso DynamoDB,
-istanza Postgres, user pool Cognito e i secret in Secrets Manager.
+Fleet Provisioning con pre-provisioning hook, topic rule verso DynamoDB e
+archivio S3, istanza Postgres, user pool Cognito e i secret in Secrets Manager.
 
 ## Layout
 
@@ -11,11 +11,12 @@ istanza Postgres, user pool Cognito e i secret in Secrets Manager.
 infrastructure/
 ├── main.tf          # Provider, required versions, data sources (caller identity, endpoint IoT)
 ├── locals.tf        # Valori condivisi: ARN IoT, nome template, credenziali DB, assume-role policy
-├── variables.tf     # Input: region, project, TTL, admin email, engine/class RDS, runtime/timeout Lambda
-├── outputs.tf       # Endpoint IoT, claim certificate, nomi tabelle, ARN secret, id Cognito
+├── variables.tf     # Input: region, project, TTL, admin email, engine/class RDS, runtime/timeout Lambda, retention archivio
+├── outputs.tf       # Endpoint IoT, claim certificate, nomi tabelle, ARN secret, id Cognito, archivio
 ├── iot-claim.tf     # Claim certificate/policy e attachment
 ├── iot-provisioning.tf  # Template fleet, ruolo e hook binding
-├── iot-topic-rule.tf    # Topic rule telemetria, ruolo writer, DLQ SQS
+├── iot-topic-rule.tf    # Topic rule telemetria (DynamoDB, S3 archivio, metriche), ruolo writer, DLQ SQS
+├── telemetry-archive.tf # Bucket S3 archivio, Glue database/table, alarm CloudWatch, ruolo writer S3
 ├── dynamodb.tf      # Tabella telemetria
 ├── rds.tf           # Istanza Postgres onboard, secret, security group, subnet group
 ├── lambda.tf        # Lambda onboard-hook, zip, ruolo, permission IoT
@@ -53,6 +54,9 @@ terraform apply
 | `region` | `eu-west-1` | Regione del provider e degli ARN IoT. |
 | `project` | `nexpressed` | Prefisso dei nomi delle risorse e namespace metriche. |
 | `telemetry_ttl_days` | `30` | Giorni di TTL della telemetria, usati dalla topic rule per calcolare `expiresAt`. |
+| `telemetry_archive_retention_days` | `365` | Giorni prima che S3 espire un oggetto dell'archivio telemetrie. |
+| `telemetry_archive_partition_start` | `2026-12-01` | Prima data del range di partition projection Athena (formato `YYYY-MM-DD`). |
+| `temperature_alarm_threshold_c` | `105` | Soglia °C dell'alarm di surriscaldamento sulla metrica della rule. |
 | `cognito_admin_email` | `admin@nexpressed.local` | Email dell'utente admin seed, anche username del secret. |
 | `rds_engine_version` | `16.16` | Versione engine PostgreSQL dell'istanza onboard. |
 | `rds_instance_class` | `db.t4g.micro` | Instance class dell'istanza onboard. |
@@ -73,7 +77,7 @@ Nessun `.tfvars` nel repository: i default sono pensati per l'esercizio.
 | `aws_iam_role.iot_provisioning` | `nexpressed-iot-provisioning` | Provisioning role assunto da `iot.amazonaws.com`. |
 | `aws_iam_role_policy_attachment.iot_provisioning` | `service-role/AWSIoTThingsRegistration` | Policy gestita per registrare thing e certificati. |
 | `aws_iot_provisioning_template.fleet` | `nexpressed-fleet-provisioning` | Template `FLEET_PROVISIONING`, parametro `ThingName`, policy inline, hook. |
-| `aws_iot_topic_rule.telemetry_to_dynamodb` | `nexpressed_telemetry_to_dynamodb` | `FROM 'devices/+/telemetry'` → `PutItem` su DynamoDB + metriche CloudWatch, error action sulla DLQ SQS. |
+| `aws_iot_topic_rule.telemetry_to_dynamodb` | `nexpressed_telemetry_to_dynamodb` | `FROM 'devices/+/telemetry'` → `PutItem` su DynamoDB, oggetto S3 nell'archivio, metriche CloudWatch; error action sulla DLQ SQS. |
 | `aws_sqs_queue.telemetry_dlq` | `nexpressed-telemetry-dlq` | DLQ delle scritture fallite della topic rule. |
 
 La claim policy consente solo `iot:Connect` e publish/receive/subscribe sui
@@ -88,6 +92,39 @@ topic `devices/<thing>/telemetry` e `$aws/things/<thing>/shadow/*`. I device
 provisionati prima dell'estensione ai topic shadow mantengono la policy
 originale e richiedono la policy addendum `nexpressed-shadow-addendum`
 attaccata via CLI.
+
+### Archivio telemetrie (`telemetry-archive.tf`)
+
+| Risorsa | Nome | Scopo |
+| --- | --- | --- |
+| `aws_s3_bucket.telemetry_archive` | `nexpressed-telemetry-archive-<account>` | Archivio lungo: oggetti JSON sotto `telemetry/ingest_date=<data>/`, SSE-S3, public access block, lifecycle `telemetry_archive_retention_days`. |
+| `aws_iam_role.iot_s3_archive_writer` | `nexpressed-iot-s3-archive-writer` | Assunto dalla topic rule per l'azione S3. |
+| `aws_iam_role_policy.iot_s3_archive_writer` | — | Solo `s3:PutObject` sul bucket archivio. |
+| `aws_glue_catalog_database.telemetry_archive` | `nexpressed_telemetry_archive` | Catalogo per Athena (i nomi Glue rifiutano i trattini). |
+| `aws_glue_catalog_table.telemetry_archive` | `telemetry` | Tabella esterna OpenX JSON SerDe, colonne minuscole, partition key `ingest_date`, partition projection (`projection.ingest_date.*`, template `storage.location.template`). |
+| `aws_cloudwatch_metric_alarm.temperature_overheating` | `nexpressed-temperature-overheating` | Maximum `temperatureC` > `temperature_alarm_threshold_c` per 2 periodi da 5 min. |
+| `aws_cloudwatch_metric_alarm.telemetry_silent` | `nexpressed-telemetry-silent` | `SampleCount` = 0 per 4 periodi da 15 min, missing data = breaching: la flotta non pubblica. |
+
+**Perché S3 diretto e non Firehose.** Il design naturale per l'archivio è una
+Kinesis Firehose delivery stream (buffering, batching, gzip), ma l'account AWS
+usato per l'esercizio non può sottoscrivere Firehose: ogni chiamata, anche
+`ListDeliveryStreams`, risponde
+`SubscriptionRequiredException: The AWS Access Key Id needs a subscription
+for the service`. È una whitelist di servizi tipica degli account sandbox
+didattici: S3, Glue e Athena passano, Firehose no. La topic rule scrive quindi
+ogni telemetria direttamente su S3 con l'azione `s3`: la key
+`telemetry/ingest_date=${ingestDate}/${newuuid()}.json` usa `ingestDate`,
+calcolato nel SQL della rule con `parse_time`, così il prefisso resta
+partizionato per data. Trade-off dichiarato: un oggetto piccolo per messaggio,
+niente buffering né compressione; al volume dell'esercizio è irrilevante. Su un
+account normale la sostituzione è un blocco `firehose` nella rule più la
+delivery stream, il resto non cambia.
+
+La tabella Glue usa la partition projection di Athena: le partizioni
+`ingest_date` sono derivate dal prefisso S3 al momento della query, senza
+crawler Glue né Lambda di refresh. Il range parte da
+`telemetry_archive_partition_start` e arriva a `NOW`: data precedente al
+default → partizioni invisibili ad Athena finché la variabile non si aggiorna.
 
 ### DynamoDB (`dynamodb.tf`, ruolo in `iot-topic-rule.tf`)
 
@@ -157,8 +194,12 @@ Dipendenze non ovvie tra le risorse:
   e non il reference al template: il reference creerebbe la dipendenza
   circolare template → permission → template.
 - `aws_iot_topic_rule.telemetry_to_dynamodb` assume
-  `aws_iam_role.iot_dynamodb_writer` per `PutItem`; il suo SQL calcola
-  `expiresAt`, che alimenta il TTL della tabella.
+  `aws_iam_role.iot_dynamodb_writer` per `PutItem` e
+  `aws_iam_role.iot_s3_archive_writer` per l'azione S3; il suo SQL calcola
+  `expiresAt` (TTL DynamoDB) e `ingestDate` (partizione dell'archivio).
+- `aws_glue_catalog_table.telemetry_archive` referenzia il bucket archivio nei
+  parametri di partition projection: il template
+  `storage.location.template` replica il prefisso scritto dalla rule.
 - `aws_lambda_function.onboard_hook` legge il secret `nexpressed/onboard-db`
   da `SECRET_ARN`: lo stesso secret serve al backend con
   `ONBOARD_DB_SECRET_ARN`.
@@ -185,6 +226,8 @@ Dipendenze non ovvie tra le risorse:
 | `onboard_db_port` | Porta dell'istanza RDS onboard. |
 | `cognito_group_names` | Nomi dei gruppi Cognito `admins` e `users`. |
 | `claim_certificate_id` | Id del claim certificate usato dal fleet provisioning. |
+| `telemetry_archive_bucket` | Bucket S3 dell'archivio telemetrie. |
+| `telemetry_archive_glue_table` | Database e tabella Glue che espongono l'archivio ad Athena. |
 
 ```bash
 terraform output -raw iot_endpoint
