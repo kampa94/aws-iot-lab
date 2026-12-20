@@ -8,6 +8,7 @@ import {
 import {BACKEND_CONFIGURATION, BackendConfiguration,} from "../config/configuration";
 import {DynamoError, DynamoService} from "../dynamo/dynamo.service";
 import {aggregateBuckets, TelemetryBucket} from "../lib/aggregate";
+import {parseMaintenance, MaintenanceStatus} from "../lib/maintenance";
 import {validateRequest} from "../lib/http-validation";
 import {paginate} from "../lib/paginate";
 import {buildLatestQuery, buildWindowQuery, QueryKey, TelemetryItem,} from "../lib/query-params";
@@ -100,6 +101,22 @@ export class TelemetryService {
             ),
         );
         return {buckets: aggregateBuckets(items, parameters.bucket)};
+    }
+
+    public async maintenance(deviceIdValue: unknown): Promise<MaintenanceStatus> {
+        const deviceId = validateRequest(() => parseDeviceId(deviceIdValue));
+        const item = await this.call(() =>
+            this.dynamo.queryPage(
+                buildLatestQuery(this.configuration.telemetryTable, deviceId),
+            ),
+        );
+        const latest = item.items[0];
+        if (latest === undefined) {
+            throw new NotFoundException(
+                `No telemetry found for device "${deviceId}".`,
+            );
+        }
+        return parseMaintenance(deviceId, latest);
     }
 
     private async call<Value>(operation: () => Promise<Value>): Promise<Value> {

@@ -8,7 +8,8 @@ export type DesiredPower = "on" | "off";
  * - waterMl: target water level in the tank (absolute, ml);
  * - coffeeG: target coffee amount in the container (absolute, g);
  * - brew: one-shot espresso request, consumed by the device when honored;
- * - reset: one-shot factory reset of consumables, preserving life counters.
+ * - reset: one-shot factory reset of consumables, preserving life counters;
+ * - descale: one-shot maintenance mark, restarting the descale counter.
  */
 export interface DesiredState {
     readonly power?: DesiredPower;
@@ -16,9 +17,10 @@ export interface DesiredState {
     readonly coffeeG?: number;
     readonly brew?: true;
     readonly reset?: true;
+    readonly descale?: true;
 }
 
-const DESIRED_KEYS = ["power", "waterMl", "coffeeG", "brew", "reset"] as const;
+const DESIRED_KEYS = ["power", "waterMl", "coffeeG", "brew", "reset", "descale"] as const;
 
 /** Generous hard bound: the device enforces its own tank capacity. */
 const MAX_LEVEL = 1_000_000;
@@ -91,16 +93,27 @@ export function parseDesiredState(value: unknown): DesiredState {
         reset = true;
     }
 
+    let descale: true | undefined;
+    if (Object.hasOwn(source, "descale")) {
+        if (source.descale !== true) {
+            throw new ValidationError(
+                'Desired state field "descale" accepts only true.',
+            );
+        }
+        descale = true;
+    }
+
     if (
         power === undefined
         && waterMl === undefined
         && coffeeG === undefined
         && brew === undefined
         && reset === undefined
+        && descale === undefined
     ) {
         throw new ValidationError(
             'Desired state must include at least one field among '
-            + '"power", "waterMl", "coffeeG", "brew" and "reset".',
+            + '"power", "waterMl", "coffeeG", "brew", "reset" and "descale".',
         );
     }
 
@@ -110,5 +123,6 @@ export function parseDesiredState(value: unknown): DesiredState {
         ...(coffeeG === undefined ? {} : {coffeeG}),
         ...(brew === undefined ? {} : {brew}),
         ...(reset === undefined ? {} : {reset}),
+        ...(descale === undefined ? {} : {descale}),
     };
 }

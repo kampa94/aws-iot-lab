@@ -110,6 +110,52 @@ test("loadBackendConfiguration fails fast without Cognito settings", () => {
     });
 });
 
+test("the telemetry archive environment triple is all-or-nothing", () => {
+    assert.equal(
+        loadBackendConfiguration({
+            COGNITO_USER_POOL_ID: "pool",
+            COGNITO_CLIENT_ID: "client",
+        }).telemetryArchive,
+        undefined,
+    );
+    const configured = loadBackendConfiguration({
+        COGNITO_USER_POOL_ID: "pool",
+        COGNITO_CLIENT_ID: "client",
+        TELEMETRY_ARCHIVE_DATABASE: "nexpressed_telemetry_archive",
+        TELEMETRY_ARCHIVE_TABLE: "telemetry",
+        TELEMETRY_ARCHIVE_BUCKET: "nexpressed-telemetry-archive-1",
+    });
+    assert.deepEqual(configured.telemetryArchive, {
+        database: "nexpressed_telemetry_archive",
+        table: "telemetry",
+        resultBucket: "nexpressed-telemetry-archive-1",
+    });
+    assert.throws(
+        () =>
+            loadBackendConfiguration({
+                COGNITO_USER_POOL_ID: "pool",
+                COGNITO_CLIENT_ID: "client",
+                TELEMETRY_ARCHIVE_DATABASE: "nexpressed_telemetry_archive",
+            }),
+        (error: unknown) =>
+            error instanceof ConfigurationError
+            && /TELEMETRY_ARCHIVE_TABLE/.test(error.message),
+    );
+    assert.throws(
+        () =>
+            loadBackendConfiguration({
+                COGNITO_USER_POOL_ID: "pool",
+                COGNITO_CLIENT_ID: "client",
+                TELEMETRY_ARCHIVE_DATABASE: "bad name",
+                TELEMETRY_ARCHIVE_TABLE: "telemetry",
+                TELEMETRY_ARCHIVE_BUCKET: "bucket",
+            }),
+        (error: unknown) =>
+            error instanceof ConfigurationError
+            && /TELEMETRY_ARCHIVE_DATABASE/.test(error.message),
+    );
+});
+
 test("AuthService login exchanges credentials for the Cognito tokens", async () => {
     const service = new AuthService(baseConfiguration);
     const idToken = fakeIdToken({sub, email, "cognito:groups": ["users"]});

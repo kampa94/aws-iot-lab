@@ -1,6 +1,7 @@
 import {DynamicModule, Module} from "@nestjs/common";
 
 import type {BackendConfiguration} from "./config/configuration";
+import {AnalyticsModule} from "./analytics/analytics.module";
 import {AuthModule} from "./auth/auth.module";
 import {PgModule} from "./db/pg-pool.module";
 import {DevicesModule} from "./devices/devices.module";
@@ -26,6 +27,7 @@ export class AppModule {
                 ShadowModule.forRoot(configuration),
                 DevicesModule,
                 TelemetryModule,
+                AnalyticsModule.forRoot(configuration),
             ],
         };
     }

@@ -3,6 +3,7 @@ import {Controller, Get, Param, Query, UseGuards} from "@nestjs/common";
 import {JwtAuthGuard} from "../auth/jwt-auth.guard";
 import {DeviceOwnershipGuard} from "../ownership/ownership.guard";
 import type {TelemetryBucket} from "../lib/aggregate";
+import type {MaintenanceStatus} from "../lib/maintenance";
 import type {TelemetryItem} from "../lib/query-params";
 import {TelemetryService} from "./telemetry.service";
 
@@ -37,5 +38,12 @@ export class TelemetryController {
         @Query("bucket") bucket: unknown,
     ): Promise<{ buckets: TelemetryBucket[] }> {
         return this.telemetry.aggregate(deviceId, from, to, bucket);
+    }
+
+    @Get(":deviceId/maintenance")
+    public maintenance(
+        @Param("deviceId") deviceId: unknown,
+    ): Promise<MaintenanceStatus> {
+        return this.telemetry.maintenance(deviceId);
     }
 }

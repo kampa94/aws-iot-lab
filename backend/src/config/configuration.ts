@@ -9,6 +9,13 @@ export interface CognitoConfiguration {
     readonly clientId: string;
 }
 
+/** Optional S3 telemetry archive queried through Athena. */
+export interface TelemetryArchiveConfiguration {
+    readonly database: string;
+    readonly table: string;
+    readonly resultBucket: string;
+}
+
 export interface BackendConfiguration {
     readonly region: string;
     readonly telemetryTable: string;
@@ -21,6 +28,7 @@ export interface BackendConfiguration {
     readonly cognito?: CognitoConfiguration;
     readonly onboardSecretArn?: string;
     readonly iotDataEndpoint?: string;
+    readonly telemetryArchive?: TelemetryArchiveConfiguration;
 }
 
 export class ConfigurationError extends Error {
@@ -39,7 +47,10 @@ type EnvironmentValueName =
     | "ONBOARD_DB_SECRET_ARN"
     | "IOT_DATA_ENDPOINT"
     | "COGNITO_USER_POOL_ID"
-    | "COGNITO_CLIENT_ID";
+    | "COGNITO_CLIENT_ID"
+    | "TELEMETRY_ARCHIVE_DATABASE"
+    | "TELEMETRY_ARCHIVE_TABLE"
+    | "TELEMETRY_ARCHIVE_BUCKET";
 
 function invalidEnvironmentValue(
     name: EnvironmentValueName,
@@ -77,6 +88,47 @@ function optionalNonEmptyEnvironmentValue(
     name: "ONBOARD_DB_SECRET_ARN" | "IOT_DATA_ENDPOINT",
 ): string | undefined {
     return parseNonEmptyEnvironmentValue(environment[name], name);
+}
+
+const ARCHIVE_ENVIRONMENT_NAMES = [
+    "TELEMETRY_ARCHIVE_DATABASE",
+    "TELEMETRY_ARCHIVE_TABLE",
+    "TELEMETRY_ARCHIVE_BUCKET",
+] as const;
+
+const ARCHIVE_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
+
+/**
+ * The archive triple is all-or-nothing: a partial configuration is a startup
+ * error, a missing one only disables the archive endpoints (503 at request
+ * time, like every optional integration).
+ */
+function telemetryArchiveFromEnvironment(
+    environment: NodeJS.ProcessEnv,
+): TelemetryArchiveConfiguration | undefined {
+    const values = ARCHIVE_ENVIRONMENT_NAMES.map(
+        (name) => parseNonEmptyEnvironmentValue(environment[name], name),
+    );
+    if (values.every((value) => value === undefined)) {
+        return undefined;
+    }
+    const missing = ARCHIVE_ENVIRONMENT_NAMES[
+        values.findIndex((value) => value === undefined)
+    ];
+    if (missing !== undefined) {
+        throw new ConfigurationError(
+            `Invalid configuration: the telemetry archive requires all of ${ARCHIVE_ENVIRONMENT_NAMES.join(", ")}, but "${missing}" is not set.`,
+        );
+    }
+    for (const [index, name] of ARCHIVE_ENVIRONMENT_NAMES.entries()) {
+        if (!ARCHIVE_NAME_PATTERN.test(values[index] as string)) {
+            throw new ConfigurationError(
+                `Invalid configuration: field "${name}" may only contain letters, digits, underscores, dots and hyphens.`,
+            );
+        }
+    }
+    const [database, table, resultBucket] = values as [string, string, string];
+    return Object.freeze({database, table, resultBucket});
 }
 
 /** Cognito settings are mandatory: a missing or blank value blocks startup. */
@@ -141,6 +193,7 @@ export function loadBackendConfiguration(
         environment,
         "IOT_DATA_ENDPOINT",
     );
+    const telemetryArchive = telemetryArchiveFromEnvironment(environment);
     return Object.freeze({
         region: regionFromEnvironment(environment),
         telemetryTable: nonEmptyEnvironmentValue(
@@ -155,5 +208,6 @@ export function loadBackendConfiguration(
         }),
         ...(onboardSecretArn === undefined ? {} : {onboardSecretArn}),
         ...(iotDataEndpoint === undefined ? {} : {iotDataEndpoint}),
+        ...(telemetryArchive === undefined ? {} : {telemetryArchive}),
     });
 }

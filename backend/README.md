@@ -44,7 +44,16 @@ Il file `.env` è ignorato da Git e non deve essere committato.
 | `COGNITO_CLIENT_ID` | _(obbligatoria)_ | App client usato per login e registrazione. Obbligatoria: l'avvio fallisce senza. |
 | `ONBOARD_DB_SECRET_ARN` | _(assente)_ | ARN del secret Secrets Manager con le credenziali RDS in JSON (`username`, `password`, `host`, `port`, `dbname`). Senza questa variabile le rotte onboard/release e le verifiche ownership rispondono 503. |
 | `IOT_DATA_ENDPOINT` | _(assente)_ | Endpoint data plane IoT per lo shadow; senza questa variabile le rotte shadow e il rilascio di righe `claimed` rispondono 503. |
+| `TELEMETRY_ARCHIVE_DATABASE` | _(assente)_ | Database Glue dell'archivio telemetrie per Athena. La tripla con le due variabili seguenti è tutto-o-niente: parziale blocca l'avvio, assente disabilita le rotte archive (503). |
+| `TELEMETRY_ARCHIVE_TABLE` | _(assente)_ | Tabella Glue dell'archivio (`telemetry`). |
+| `TELEMETRY_ARCHIVE_BUCKET` | _(assente)_ | Bucket S3 dell'archivio: Athena vi scrive i risultati sotto `athena-results/`. |
 | `PORT` | `3000` | Porta di ascolto HTTP, da 1 a 65535. |
+
+La tripla dell'archivio si valorizza dagli output Terraform
+(`telemetry_archive_bucket`, `telemetry_archive_glue_table`). Le credenziali
+AWS del processo devono permettere `athena:StartQueryExecution`,
+`athena:GetQueryExecution`, `athena:GetQueryResults`, `glue:GetTable` e
+`s3:PutObject` sul bucket archivio.
 
 Se richiesto dall'ambiente, `.env` può anche contenere
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`. Senza queste
@@ -390,12 +399,55 @@ curl -s -X PUT http://localhost:3000/devices/device-001/shadow/desired \
 ```
 
 Legge lo classic shadow IoT Core e imposta il desired (campi ammessi
-`power`, `waterMl`, `coffeeG`, `brew`, `reset`); l'emulatore applica il delta
-via MQTT e aggiorna il reported. `brew` e `reset` sono one-shot e accettano solo
-`true`. Il desired `reset` azzera i consumabili correnti (`waterMl`, `coffeeG`)
+`power`, `waterMl`, `coffeeG`, `brew`, `reset`, `descale`); l'emulatore applica il delta
+via MQTT e aggiorna il reported. `brew`, `reset` e `descale` sono one-shot e
+accettano solo `true`. Il desired `reset` azzera i consumabili correnti (`waterMl`, `coffeeG`)
 ma conserva i contatori di vita macchina; resta nello classic shadow, quindi un
-device offline lo applica alla riconnessione. Il proprietario può inviarlo anche
+device offline lo applica alla riconnessione. Il desired `descale` marca la
+manutenzione eseguita: il device azzera `brewsSinceDescale` e spegne l'avviso
+`descale_due`. Il proprietario può inviarlo anche
 direttamente con `PUT /devices/:deviceId/shadow/desired`.
+
+### Manutenzione (contatori e avvisi)
+
+```bash
+curl -s http://localhost:3000/devices/device-001/maintenance -H "Authorization: Bearer $ID_TOKEN"
+```
+
+Legge l'ultima telemetria del device e normalizza i contatori di vita macchina.
+Le soglie non vivono nel backend: le calcola il device sui propri contatori e
+pubblica i warning (`descale_due`, `boiler_service_due`) dentro ogni telemetria.
+Un item scritto prima dello sprint 5 (senza contatori) risponde con zeri e lista
+avvisi vuota: la lettura non fallisce sui dati storici.
+
+```json
+{
+  "deviceId": "device-001",
+  "asOf": "2026-12-20T12:00:00.000Z",
+  "counters": {
+    "espressosBrewed": 12,
+    "boilerOnMs": 3600000,
+    "waterPumpedMlTotal": 360,
+    "brewsSinceDescale": 12
+  },
+  "warnings": ["descale_due"]
+}
+```
+
+### Archivio telemetrie (Athena)
+
+```bash
+curl -s "http://localhost:3000/devices/device-001/telemetry/archive?from=2026-11-20T00:00:00Z&to=2026-12-20T00:00:00Z&bucket=3600" \
+  -H "Authorization: Bearer $ID_TOKEN"
+```
+
+Stessa forma e stessi parametri dell'aggregazione DynamoDB (`from`, `to`,
+`bucket` in secondi), ma la sorgente è l'archivio S3 interrogato via Athena:
+finestre oltre il TTL di 30 giorni. La risposta usa lo stesso modello `{buckets}`
+dell'aggregazione. Richiede la tripla `TELEMETRY_ARCHIVE_*` nel `.env`: senza,
+503. La query è costruita da un builder con escaping dei literal, la partizione
+`ingest_date` pota lo scan S3 al range richiesto; un'attesa di alcuni secondi è
+normale (polling `GetQueryExecution`, massimo 60 tentativi da 1 s).
 
 ### Onboard list (admin)
 
