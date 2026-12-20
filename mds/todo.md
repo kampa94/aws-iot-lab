@@ -20,8 +20,8 @@
 - [ ] Deploy del frontend su AWS
 - [ ] WAF + API Gateway davanti al backend
 - [ ] Cognito authorizer al API Gateway
-- [ ] Firehose → S3: archivio telemetria oltre il TTL DynamoDB
-- [ ] Athena per analisi sul datalake S3
+- [x] Archivio telemetria oltre il TTL DynamoDB (sprint 5: azione S3 della rule; Firehose pianificato ma l'account non può sottoscriverlo, limitazione documentata in `infrastructure/readme.md`)
+- [x] Athena per analisi sul datalake S3 (sprint 5: Glue table + partition projection, `GET /devices/:id/telemetry/archive`)
 - [ ] GitHub Actions (CI/CD)
 
 **Documentazione**
@@ -29,5 +29,6 @@
 
 **Funzionalità del brief ancora da affrontare**
 - [x] Gestione della vendita dell'usato (sprint 4: release, factory reset via shadow, audit provenance)
-- [ ] Manutenzione predittiva
+- [x] Manutenzione predittiva (sprint 5: contatori usura, warning, archivio S3+Athena, descale)
 - [ ] Autodistruzione (opzionale)
+- [ ] Aggiornamento firmware

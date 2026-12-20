@@ -58,6 +58,7 @@ Lo schema sopra è l'architettura di riferimento a fine esercizio. Lo stato attu
 | 2 | Onboarding, digital twin e console frontend | [Sprint 2](/mds/sprint02.md) |
 | 3 | Gestione utenze: Cognito, ruoli admin/user, ownership macchine | [Sprint 3](/mds/sprint03.md) |
 | 4 | Refactoring dichiarato di tutte le aree + vendita dell'usato e dati collegati | [Sprint 4](/mds/sprint04.md) |
+| 5 | Manutenzione predittiva: usura, archivio S3+Athena, statistiche, descale | [Sprint 5](/mds/sprint05.md) |
 
 ## Decisioni tecniche
 
