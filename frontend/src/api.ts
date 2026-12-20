@@ -45,6 +45,24 @@ export interface AggregateResponse {
   readonly buckets: readonly TelemetryBucket[];
 }
 
+/** Warning reason codes computed on the device from its lifecycle counters. */
+export type MaintenanceWarning = "descale_due" | "boiler_service_due";
+
+export interface MaintenanceCounters {
+  readonly espressosBrewed: number;
+  readonly boilerOnMs: number;
+  readonly waterPumpedMlTotal: number;
+  readonly brewsSinceDescale: number;
+}
+
+/** Maintenance view of a machine, read from its latest telemetry. */
+export interface MaintenanceStatus {
+  readonly deviceId: string;
+  readonly asOf: string;
+  readonly counters: MaintenanceCounters;
+  readonly warnings: readonly MaintenanceWarning[];
+}
+
 export type OnboardStatus = "pending" | "claimed";
 
 export interface OnboardRow {
@@ -75,6 +93,7 @@ export interface DesiredInput {
   readonly waterMl?: number;
   readonly coffeeG?: number;
   readonly brew?: true;
+  readonly descale?: true;
 }
 
 /** Classic-shadow view returned by the backend. */
@@ -447,6 +466,27 @@ export function getAggregate(
   const query = new URLSearchParams({ from, to, bucket: String(bucket) });
   return authorizedRequest<AggregateResponse>(
     `${devicePath(deviceId)}/telemetry/aggregate?${query}`,
+  );
+}
+
+/** Long-window aggregation on the S3 archive via Athena, beyond the TTL. */
+export function getArchiveAggregate(
+  deviceId: string,
+  from: string,
+  to: string,
+  bucket: number,
+): Promise<ApiResult<AggregateResponse>> {
+  const query = new URLSearchParams({ from, to, bucket: String(bucket) });
+  return authorizedRequest<AggregateResponse>(
+    `${devicePath(deviceId)}/telemetry/archive?${query}`,
+  );
+}
+
+export function getMaintenance(
+  deviceId: string,
+): Promise<ApiResult<MaintenanceStatus>> {
+  return authorizedRequest<MaintenanceStatus>(
+    `${devicePath(deviceId)}/maintenance`,
   );
 }
 

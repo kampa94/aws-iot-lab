@@ -25,12 +25,14 @@ const power = ref("");
 const waterInput = ref("");
 const coffeeInput = ref("");
 const brew = ref(false);
+const descale = ref(false);
 
 const DESIRED_LABELS: Readonly<Record<string, string>> = {
     power: "Accensione",
     waterMl: "Acqua target (ml)",
     coffeeG: "Caffè target (g)",
     brew: "Espresso",
+    descale: "Decalcificazione",
 };
 
 const REPORTED_LABELS: Readonly<Record<string, string>> = {
@@ -39,6 +41,9 @@ const REPORTED_LABELS: Readonly<Record<string, string>> = {
     coffeeG: "Caffè (g)",
     temperatureC: "Temperatura (°C)",
     espressosBrewed: "Espressi",
+    boilerOnMs: "Ore caldaia (ms)",
+    waterPumpedMlTotal: "Acqua erogata (ml)",
+    brewsSinceDescale: "Espressi da decalcificazione",
     updatedAt: "Aggiornato",
 };
 
@@ -137,12 +142,14 @@ function resolveDesired(): DesiredResolution {
         };
     }
     const brewWanted = brew.value;
+    const descaleWanted = descale.value;
 
     if (
         powerValue === undefined
         && water === undefined
         && coffee === undefined
         && !brewWanted
+        && !descaleWanted
     ) {
         return {ok: false, message: "Compilare almeno un campo del desired state."};
     }
@@ -153,6 +160,7 @@ function resolveDesired(): DesiredResolution {
             ...(water === undefined ? {} : {waterMl: water}),
             ...(coffee === undefined ? {} : {coffeeG: coffee}),
             ...(brewWanted ? {brew: true as const} : {}),
+            ...(descaleWanted ? {descale: true as const} : {}),
         },
     };
 }
@@ -186,6 +194,7 @@ async function applyDesired(): Promise<void> {
     waterInput.value = "";
     coffeeInput.value = "";
     brew.value = false;
+    descale.value = false;
 }
 </script>
 
@@ -235,6 +244,10 @@ async function applyDesired(): Promise<void> {
                 <label class="field field--check" for="shadow-brew">
                     <input id="shadow-brew" v-model="brew" type="checkbox" />
                     <span>Espresso (one-shot)</span>
+                </label>
+                <label class="field field--check" for="shadow-descale">
+                    <input id="shadow-descale" v-model="descale" type="checkbox" />
+                    <span>Decalcificazione (one-shot)</span>
                 </label>
                 <button type="submit" :aria-disabled="loading || applying">
                     {{ applying ? "Invio…" : "Invia desired" }}

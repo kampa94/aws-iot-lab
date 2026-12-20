@@ -7,6 +7,7 @@ import CommandsView from "./views/CommandsView.vue";
 import DeviceDashboard from "./views/DeviceDashboard.vue";
 import LoginView from "./views/LoginView.vue";
 import RegisterView from "./views/RegisterView.vue";
+import StatisticsView from "./views/StatisticsView.vue";
 
 const {session} = useSession();
 
@@ -17,6 +18,7 @@ export const router = createRouter({
         {path: "/register", name: "register", component: RegisterView},
         {path: "/", name: "device", component: DeviceDashboard},
         {path: "/comandi", name: "commands", component: CommandsView},
+        {path: "/statistiche", name: "statistics", component: StatisticsView},
         {path: "/admin", name: "admin", component: AdminView},
         {path: "/:pathMatch(.*)*", redirect: "/"},
     ],

@@ -17,6 +17,7 @@ const {deviceId} = useDevice();
 const NAV_ITEMS = [
     {to: "/", label: "Dispositivo"},
     {to: "/comandi", label: "Comandi"},
+    {to: "/statistiche", label: "Statistiche"},
     {to: "/admin", label: "Admin"},
 ] as const;
 

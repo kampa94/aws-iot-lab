@@ -7,15 +7,18 @@ import {
     completeNewPassword,
     deleteOnboardDevice,
     getAggregate,
+    getArchiveAggregate,
     getDevices,
     getHealth,
     getLatest,
+    getMaintenance,
     getOnboardList,
     getShadow,
     login,
     register,
     releaseDevice,
     setDesiredState,
+    type MaintenanceStatus,
     type OnboardRow,
     type ShadowView,
     type TelemetryItem,
@@ -232,6 +235,47 @@ describe("api", () => {
         for (let index = 0; index < 4; index += 1) {
             expect(requestHeaders(index)).toMatchObject({Authorization: "Bearer id-token"});
         }
+    });
+
+    it("keeps archive and maintenance paths with bearer auth", async () => {
+        useSession().setSession(session());
+        const maintenance: MaintenanceStatus = {
+            deviceId: "device-001",
+            asOf: "2026-12-18T10:00:00.000Z",
+            counters: {
+                espressosBrewed: 12,
+                boilerOnMs: 3_600_000,
+                waterPumpedMlTotal: 360,
+                brewsSinceDescale: 3,
+            },
+            warnings: ["descale_due"],
+        };
+        fetchMock
+            .mockResolvedValueOnce(jsonResponse({buckets: []}))
+            .mockResolvedValueOnce(jsonResponse(maintenance));
+
+        await getArchiveAggregate("device-001", "2026-11-18T00:00:00.000Z", "2026-12-18T00:00:00.000Z", 3600);
+        const result = await getMaintenance("device-001");
+
+        expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
+            "/api/devices/device-001/telemetry/archive?from=2026-11-18T00%3A00%3A00.000Z&to=2026-12-18T00%3A00%3A00.000Z&bucket=3600",
+            "/api/devices/device-001/maintenance",
+        ]);
+        expect(result).toEqual({ok: true, data: maintenance});
+        for (let index = 0; index < 2; index += 1) {
+            expect(requestHeaders(index)).toMatchObject({Authorization: "Bearer id-token"});
+        }
+    });
+
+    it("sends a one-shot descale in the desired body", async () => {
+        useSession().setSession(session());
+        fetchMock.mockResolvedValueOnce(jsonResponse(shadow));
+
+        await setDesiredState("device-001", {descale: true});
+
+        expect(requestCall(0).path).toBe("/api/devices/device-001/shadow/desired");
+        expect(JSON.parse(String(requestCall(0).init?.body))).toEqual({descale: true});
+        expect(requestHeaders(0)).toMatchObject({Authorization: "Bearer id-token"});
     });
 
     it("normalizes the onboard rows array to an items view model", async () => {
